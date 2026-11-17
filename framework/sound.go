@@ -231,7 +231,8 @@ type Sound struct {
 	loop       device.Music // the sound as a stream, which the backend repeats without a gap
 	loopData   []byte       // raylib streams from this, so it has to stay reachable
 	loopLoaded bool
-	loopPlaced bool // LoopAt set the loop's volume and side
+	loopPlaced bool    // LoopAt set the loop's volume and side
+	lowPass    float32 // what SetLowPass was given
 }
 
 // NewSound returns the sound effect spec describes. It is made the first time
@@ -458,6 +459,25 @@ func (s *Sound) SetVolume(volume float32) {
 	}
 }
 
+// SetLowPass softens what is higher than hertz in this sound, as if heard
+// through a wall or under water, in its loop and its copies alike, those
+// playing now too: 400 is through a wall, 1500 a muffled room, 0 lets all of
+// it through again. It works before the sound plays, and can change every
+// update, for a door that opens or a player who goes inside.
+func (s *Sound) SetLowPass(hertz float32) {
+	hertz = max(hertz, 0)
+	if hertz == s.lowPass {
+		return
+	}
+	s.lowPass = hertz
+	for _, voice := range s.voices {
+		device.SetSoundLowPass(voice, hertz)
+	}
+	if s.loopLoaded {
+		device.SetMusicLowPass(s.loop, hertz)
+	}
+}
+
 // load makes or reads the sound the first time it plays, and reports whether
 // it is ready to play, which needs the sound device. Without one, a sound
 // file is still read once, so that a mistake in it shows. A mistake is
@@ -495,6 +515,9 @@ func (s *Sound) load() bool {
 	}
 	for _, voice := range s.voices {
 		device.SetSoundVolume(voice, s.volume)
+		if s.lowPass > 0 {
+			device.SetSoundLowPass(voice, s.lowPass)
+		}
 	}
 	audio.track(s)
 	return true
@@ -564,6 +587,9 @@ func (s *Sound) loadLoop() bool {
 	}
 	s.loop, s.loopData, s.loopLoaded = stream, data, true
 	device.SetMusicVolume(stream, s.volume)
+	if s.lowPass > 0 {
+		device.SetMusicLowPass(stream, s.lowPass)
+	}
 	return true
 }
 

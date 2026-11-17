@@ -2171,7 +2171,9 @@ void main() {
 		node.playbackRate.value = voice.pitch;
 		const gain = audio.createGain();
 		gain.gain.value = voice.volume;
-		node.connect(gain);
+		voice.filter = null;
+		voice.node = node;
+		connectFiltered(voice, gain);
 		voice.panner = connectPanned(gain, voice.pan);
 		node.onended = function () {
 			if (voice.node === node) { voice.node = null; voice.gain = null; voice.panner = null; }
@@ -2196,6 +2198,39 @@ void main() {
 		panner.connect(master);
 		return panner;
 	}
+
+	// connectFiltered connects what plays, player.node, to gain, through a
+	// filter when it has a low pass.
+	function connectFiltered(player, gain) {
+		if (!(player.lowPass > 0)) {
+			player.node.connect(gain);
+			return;
+		}
+		const filter = audio.createBiquadFilter();
+		filter.type = "lowpass";
+		filter.Q.value = 0.7;
+		filter.frequency.value = player.lowPass;
+		player.node.connect(filter);
+		filter.connect(gain);
+		player.filter = filter;
+	}
+
+	// setLowPass sets the low pass of a sound or a music, at once if it is
+	// playing: a filter joins it there and stays, wide open at 0.
+	function setLowPass(player, hertz) {
+		if (!player) return;
+		player.lowPass = hertz;
+		if (player.filter) {
+			player.filter.frequency.value = hertz > 0 ? hertz : 22000;
+		} else if (player.node && player.gain && hertz > 0) {
+			player.node.disconnect();
+			connectFiltered(player, player.gain);
+		}
+	}
+
+	function setSoundLowPass(id, hertz) { setLowPass(voices.get(id), hertz); }
+
+	function setMusicLowPass(id, hertz) { setLowPass(musics.get(id), hertz); }
 
 	function setSoundPan(id, pan) {
 		const voice = voices.get(id);
@@ -2259,7 +2294,9 @@ void main() {
 		node.loop = music.looping;
 		const gain = audio.createGain();
 		gain.gain.value = music.volume;
-		node.connect(gain);
+		music.filter = null;
+		music.node = node;
+		connectFiltered(music, gain);
 		music.panner = connectPanned(gain, music.pan || 0);
 		node.onended = function () {
 			if (music.node === node && !music.looping) {
@@ -2570,5 +2607,6 @@ void main() {
 		newMusic: newMusic, playMusic: playMusic, pauseMusic: pauseMusic,
 		resumeMusic: resumeMusic, stopMusic: stopMusic, unloadMusic: unloadMusic,
 		setMusicVolume: setMusicVolume, setMusicPan: setMusicPan, musicPlaying: musicPlaying,
+		setSoundLowPass: setSoundLowPass, setMusicLowPass: setMusicLowPass,
 	};
 })();

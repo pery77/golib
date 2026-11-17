@@ -70,11 +70,13 @@ func NewSoundAlias(sound Sound) Sound {
 
 // UnloadSound frees a sound made by NewSound.
 func UnloadSound(sound Sound) {
+	delete(lowPasses, sound.Stream.Buffer)
 	rl.UnloadSound(sound)
 }
 
 // UnloadSoundAlias frees a voice made by NewSoundAlias.
 func UnloadSoundAlias(sound Sound) {
+	delete(lowPasses, sound.Stream.Buffer)
 	rl.UnloadSoundAlias(sound)
 }
 
@@ -103,6 +105,37 @@ func SetSoundPan(sound Sound, pan float32) {
 // right.
 func SetMusicPan(music Music, pan float32) {
 	rl.SetMusicPan(music, pan)
+}
+
+// SetSoundLowPass softens what is higher than hertz in a sound; 0 lets all of
+// it through.
+func SetSoundLowPass(sound Sound, hertz float32) {
+	setLowPass(sound.Stream, hertz)
+}
+
+// SetMusicLowPass softens what is higher than hertz in a music; 0 lets all of
+// it through.
+func SetMusicLowPass(music Music, hertz float32) {
+	setLowPass(music.Stream, hertz)
+}
+
+// lowPasses are the streams that have a filter, by their buffer. A filter
+// stays on its stream once there, letting all through at 0: raylib-go's
+// DetachAudioStreamProcessor can't tell one filter's callback from another's.
+var lowPasses = map[*rl.AudioBuffer]*lowPass{}
+
+// setLowPass sets a stream's filter, giving it one the first time.
+func setLowPass(stream rl.AudioStream, hertz float32) {
+	filter := lowPasses[stream.Buffer]
+	if filter == nil {
+		if hertz <= 0 {
+			return
+		}
+		filter = &lowPass{}
+		lowPasses[stream.Buffer] = filter
+		rl.AttachAudioStreamProcessor(stream, filter.process)
+	}
+	filter.set(hertz)
 }
 
 // SetSoundPitch sets how high a sound plays: 1 as it is, 2 an octave higher.
@@ -161,6 +194,7 @@ func MusicPlaying(music Music) bool {
 
 // UnloadMusic frees a music.
 func UnloadMusic(music Music) {
+	delete(lowPasses, music.Stream.Buffer)
 	rl.UnloadMusicStream(music)
 }
 

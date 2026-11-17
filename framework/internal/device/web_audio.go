@@ -155,6 +155,18 @@ func SetMusicPan(music Music, pan float32) {
 	js_().Call("setMusicPan", int(music.ID), float64(pan))
 }
 
+// SetSoundLowPass softens what is higher than hertz in a sound; 0 lets all of
+// it through.
+func SetSoundLowPass(sound Sound, hertz float32) {
+	js_().Call("setSoundLowPass", int(sound.ID), float64(hertz))
+}
+
+// SetMusicLowPass softens what is higher than hertz in a music; 0 lets all of
+// it through.
+func SetMusicLowPass(music Music, hertz float32) {
+	js_().Call("setMusicLowPass", int(music.ID), float64(hertz))
+}
+
 // SetSoundPitch sets how high a sound plays: 1 as it is, 2 an octave higher
 // and half as long.
 func SetSoundPitch(sound Sound, pitch float32) {
