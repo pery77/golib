@@ -75,8 +75,9 @@ type Material struct {
 	//
 	// Surface holds color (vec4, linear), emission (vec3), metallic,
 	// roughness (floats), normal (vec3, in the world), position (vec3, in
-	// the world), texcoord (vec2, tiled) and time (seconds of game time).
-	// Lighting, shadows, fog and the rest stay GoLib's:
+	// the world), texcoord (vec2, tiled), time (seconds of game time) and
+	// values (vec4, the material's Values). Lighting, shadows, fog and the
+	// rest stay GoLib's:
 	//
 	//	water := &golib.Material{Color: golib.SkyBlue, Roughness: 0.1, Shader: `
 	//	void surface(inout Surface s) {
@@ -86,6 +87,12 @@ type Material struct {
 	// A shader that doesn't compile stops Run with what the graphics card
 	// said about it.
 	Shader string
+
+	// Values are four numbers of the game's own for its Shader, s.values
+	// there: how strong the wind is, how worn a thing is, the hour of the
+	// day. Change them as the game goes, on this material, and the next
+	// draw shows it.
+	Values [4]float32
 
 	made     *material3D      // what the renderer draws with
 	twoSided *material3D      // the same, drawn on both sides, for a flat mesh
@@ -107,6 +114,7 @@ type materialSettings struct {
 	toon             int
 	outline          Color
 	outlineWidth     float32
+	values           [4]float32
 }
 
 // material returns what the renderer draws m with, made again when a field
@@ -115,7 +123,7 @@ func (m *Material) material() *material3D {
 	settings := materialSettings{
 		m.Color, m.Texture, m.Tiling, m.Metallic, m.Roughness,
 		m.Emission, m.EmissionStrength, m.Unlit, m.TwoSided, m.Shader,
-		m.Toon, m.Outline, m.OutlineWidth,
+		m.Toon, m.Outline, m.OutlineWidth, m.Values,
 	}
 	if m.ready && settings == m.from {
 		return m.made
@@ -145,7 +153,7 @@ func (m *Material) material() *material3D {
 		e := linearColor(m.Emission)
 		made.emissive = [3]float32{e[0] * strength, e[1] * strength, e[2] * strength}
 	}
-	made.unlit, made.twoSided, made.surface = m.Unlit, m.TwoSided, m.Shader
+	made.unlit, made.twoSided, made.surface, made.values = m.Unlit, m.TwoSided, m.Shader, m.Values
 	made.toon = max(m.Toon, 0)
 	made.setOutline(m.Outline, m.OutlineWidth)
 	both := *made

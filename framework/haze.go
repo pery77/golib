@@ -34,13 +34,28 @@ uniform vec2 viewSize;
 uniform vec4 haze;        // its color, linear, and how much light it takes in a meter
 uniform float hazeHeight; // the height it lies below, or 0 for everywhere
 uniform float hazeReach;  // how far it is walked in steps with shadows
+uniform vec4 hazeNoise;   // how far its patches have drifted, and how patchy it is
+uniform float hazeNoiseSize; // how wide its patches are, in meters
+
+// How much of the haze's thickness is at p, 1 on average: folded waves,
+// each bending the next, which are cheap for a walk of many steps and have
+// no grid to show.
+float hazePatches(vec3 p)
+{
+    vec3 q = (p - hazeNoise.xyz) * 3.1415927 / hazeNoiseSize;
+    float broad = sin(q.x + 1.7 * sin(q.z * 0.63 + 0.4)) * sin(q.z * 0.91 + 1.3 * sin(q.y * 0.77 + q.x * 0.31));
+    float fine = sin(q.x * 2.1 + 1.1 * sin(q.y * 1.7) + 2.0) * sin(q.y * 1.9 + q.z * 2.3);
+    return mix(1.0, 2.0 * smoothstep(-0.55, 0.55, broad + 0.45 * fine), hazeNoise.w);
+}
 
 // How thick the haze is at p.
 float hazeAt(vec3 p)
 {
-    if (hazeHeight <= 0.0) return haze.w;
+    float thick = haze.w;
+    if (hazeNoise.w > 0.0) thick *= hazePatches(p);
+    if (hazeHeight <= 0.0) return thick;
     float thinning = max(1.0, hazeHeight * 0.25);
-    return haze.w * clamp(1.0 - (p.y - hazeHeight) / thinning, 0.0, 1.0);
+    return thick * clamp(1.0 - (p.y - hazeHeight) / thinning, 0.0, 1.0);
 }
 
 // How much of the light that travels at cosine c to the way back to the
@@ -67,8 +82,9 @@ void main()
         : 0.5 * (skyColor + groundColor);
     vec3 around = sky;
     // Each step sampled at the same place along it, different from pixel
-    // to pixel, so the steps show as fine noise instead of bands.
-    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    // to pixel and from frame to frame, so the steps show as a fine grain
+    // instead of bands or a pattern that stays on the screen.
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * mod(floor(time * 60.0), 64.0), vec2(0.06711056, 0.00583715))));
     vec3 gathered = vec3(0.0);
     float through = 1.0;
     // Near, where shadows fall, in 32 steps, shorter close to the camera,
@@ -106,15 +122,21 @@ void main()
             float reach = distance / lightPositions[k].w;
             if (reach >= 1.0) continue;
             float fade = 1.0 - reach * reach * reach * reach;
-            float strength = fade * fade / max(distance * distance, 0.01);
+            float strength = fade * fade / max(distance * distance + lightExtras[k].z, 0.01);
             float inner = lightDirections[k].w, outer = lightColors[k].w;
             if (outer > -1.5) strength *= smoothstep(outer, inner, dot(-l, lightDirections[k].xyz));
             if (shadowed && hasLampShadows == 1 && strength > 0.0) strength *= lampShadowAt(k, p, 0);
-            light += lightColors[k].rgb * strength * hazePhase(dot(dir, l));
+            vec3 lamp = lightColors[k].rgb * strength * hazePhase(dot(dir, l));
+            if (hasCookies == 1 && strength > 0.0) lamp *= cookieAt(k, p);
+            light += lamp;
         }
         float lose = exp(-density * span);
         gathered += through * (1.0 - lose) * light * haze.rgb;
         through *= lose;
+    }
+    if (!(gathered.r + gathered.g + gathered.b + through < 1e30)) {
+        gathered = vec3(0.0);
+        through = 1.0;
     }
     fragColor = vec4(gathered, through);
 }

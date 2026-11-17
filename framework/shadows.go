@@ -116,7 +116,7 @@ var cubeFaces = [6]struct{ forward, up Vector3 }{
 // of their tiles is drawn with.
 type lampShadows struct {
 	tiles    []matrix  // the view of each tile, in order
-	uniforms []float32 // for each of the pass's lights: first tile or -1, spot index or -1, near, far
+	uniforms []float32 // for each of the pass's lights: first tile or -1, spot index or -1, softness, far
 	spots    []float32 // the spotlights' views, as the lit shader reads them
 	count    int       // how many lamps cast shadows
 }
@@ -173,7 +173,7 @@ func lampShadowsFor(lights []Light) lampShadows {
 				out.spots = append(out.spots, view[:]...)
 			}
 		}
-		out.uniforms = append(out.uniforms, tile, spot, lampShadowNear, reach)
+		out.uniforms = append(out.uniforms, tile, spot, max(l.ShadowSoftness, 0), reach)
 	}
 	return out
 }

@@ -26,17 +26,32 @@ out vec4 fragColor;
 vec3 sampled(vec2 at)
 {
     vec3 c = texture(source, at).rgb;
+    if (first == 0) return c;
+    // Nothing that isn't a number gets in: from here it would spread to every
+    // smaller picture, as squares that grow, and blank the glow of the screen.
+    float sum = c.r + c.g + c.b;
+    if (!(sum < 1e30)) return sum > 1e30 ? vec3(16.0) : vec3(0.0);
     float bright = max(c.r, max(c.g, c.b));
-    return first == 1 && bright > 16.0 ? c * (16.0 / bright) : c;
+    return bright > 16.0 ? c * (16.0 / bright) : c;
+}
+
+// How much a sample counts in the first shrinking: less the brighter it is,
+// so one pixel far brighter than those around it, the glint of a highlight
+// that comes and goes as things move, doesn't flash a square of glow.
+float weight(vec3 c)
+{
+    return first == 1 ? 1.0 / (1.0 + max(c.r, max(c.g, c.b))) : 1.0;
 }
 
 void main()
 {
     // Four smoothed samples: sixteen texels, averaged.
-    vec3 c = (sampled(texcoord + texel * vec2(-1.0, -1.0))
-        + sampled(texcoord + texel * vec2(1.0, -1.0))
-        + sampled(texcoord + texel * vec2(-1.0, 1.0))
-        + sampled(texcoord + texel * vec2(1.0, 1.0))) * 0.25;
+    vec3 a = sampled(texcoord + texel * vec2(-1.0, -1.0));
+    vec3 b = sampled(texcoord + texel * vec2(1.0, -1.0));
+    vec3 d = sampled(texcoord + texel * vec2(-1.0, 1.0));
+    vec3 e = sampled(texcoord + texel * vec2(1.0, 1.0));
+    float wa = weight(a), wb = weight(b), wd = weight(d), we = weight(e);
+    vec3 c = (a * wa + b * wb + d * wd + e * we) / (wa + wb + wd + we);
     if (first == 1) {
         // Only what is brighter than white glows, starting softly from 0.8.
         float bright = max(c.r, max(c.g, c.b));

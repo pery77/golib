@@ -22,6 +22,7 @@ import (
 // lets light and what is behind it through. Colors are linear.
 type material3D struct {
 	baseColor         [4]float32
+	values            [4]float32 // a game's own, for its surface shader
 	baseTexture       *texture3D // nil for none
 	emissive          [3]float32
 	emissiveTexture   *texture3D
@@ -450,6 +451,10 @@ uniform int lightCount;
 uniform vec4 lightPositions[8];
 uniform vec4 lightColors[8];
 uniform vec4 lightDirections[8];
+uniform sampler2D cookies;
+uniform int hasCookies;
+uniform vec4 lightCookies[8];
+uniform vec4 lightExtras[8];   // its cookie's corner in their picture, then HazeNear squared
 uniform int hasProbes;
 uniform highp sampler2D probes;
 uniform mat4 probeGrid;
@@ -487,6 +492,17 @@ mat3 surfaceFrame(vec3 n, vec3 p, vec2 uv)
     vec3 b = dp2perp * duv1.y + dp1perp * duv2.y;
     float scale = inversesqrt(max(max(dot(t, t), dot(b, b)), 1e-20));
     return mat3(t * scale, -b * scale, n);
+}
+
+// A color that is a number, for what comes after it: a shiny thing right
+// under a strong lamp can overflow, and graphics cards differ on what they then
+// write. No light goes above 256 times white, where the tonemapper has long
+// made it white.
+vec3 finiteLight(vec3 c)
+{
+    float sum = c.r + c.g + c.b;
+    if (!(sum < 1e30)) return sum > 1e30 ? vec3(256.0) : vec3(0.0);
+    return clamp(c, vec3(0.0), vec3(256.0));
 }
 
 uniform float toonBands;
@@ -645,12 +661,15 @@ float lampShadow(int i, vec3 n, vec3 l, float distance)
     // light grazes it, so a surface doesn't shade itself.
     float texel = 2.0 * distance / LAMP_TILE;
     float facing = clamp(dot(n, l), 0.0, 1.0);
-    vec3 p = worldPosition + n * texel * (1.5 + 2.0 * (1.0 - facing)) + l * texel;
+    vec3 p = worldPosition + n * texel * (1.5 + 2.0 * (1.0 - facing)) * (1.0 + lampShadows[i].z * 0.5) + l * texel;
     return lampShadowAt(i, p, 1);
 }
 
 // How much of lamp i reaches p, from its tiles: the average of
-// (2 radius + 1) squared texels around it.
+// (2 radius + 1) squared texels around it, or, when radius isn't 0 and the
+// lamp's shadows are soft, of 12 places in a disk its softness wide, the
+// disk turned from pixel to pixel, so what steps are left show as fine
+// noise.
 float lampShadowAt(int i, vec3 p, int radius)
 {
     vec4 s = lampShadows[i];
@@ -671,7 +690,7 @@ float lampShadowAt(int i, vec3 p, int radius)
         vec3 across = normalize(cross(f, cubeUp[face]));
         vec3 up = cross(across, f);
         float d = dot(v, f);
-        float depth = (s.w + s.z) / (s.w - s.z) - 2.0 * s.w * s.z / ((s.w - s.z) * d);
+        float depth = (s.w + LAMP_NEAR) / (s.w - LAMP_NEAR) - 2.0 * s.w * LAMP_NEAR / ((s.w - LAMP_NEAR) * d);
         uvz = vec3(dot(v, across) / d, dot(v, up) / d, depth) * 0.5 + 0.5;
         tile += float(face);
     }
@@ -681,6 +700,16 @@ float lampShadowAt(int i, vec3 p, int radius)
     vec2 corner = vec2(mod(tile, LAMP_ACROSS), floor(tile / LAMP_ACROSS)) * LAMP_TILE + vec2(0.0, shadowTexels.w);
     vec2 inside = clamp(uvz.xy * LAMP_TILE, vec2(1.5), vec2(LAMP_TILE - 1.5));
     float lit = 0.0;
+    if (radius > 0 && s.z > 0.0) {
+        float turn = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        for (int k = 0; k < 12; k++) {
+            float far = s.z * sqrt((float(k) + 0.5) / 12.0);
+            float angle = float(k) * 2.3999632 + turn;
+            vec2 at = clamp(inside + far * vec2(cos(angle), sin(angle)), vec2(1.5), vec2(LAMP_TILE - 1.5));
+            lit += texture(shadowMap, vec3((corner + at) / size, uvz.z - 0.00005));
+        }
+        return lit / 12.0;
+    }
     for (int x = -radius; x <= radius; x++) {
         for (int y = -radius; y <= radius; y++) {
             vec2 uv = (corner + inside + vec2(float(x), float(y))) / size;
@@ -689,6 +718,21 @@ float lampShadowAt(int i, vec3 p, int radius)
     }
     float side = float(2 * radius + 1);
     return lit / (side * side);
+}
+
+// What lamp i's cookie lets through towards p: white without one.
+vec3 cookieAt(int i, vec3 p)
+{
+    vec4 c = lightCookies[i];
+    if (c.w <= 0.0) return vec3(1.0);
+    vec3 v = p - lightPositions[i].xyz;
+    vec3 d = lightDirections[i].xyz;
+    float along = dot(v, d);
+    if (along <= 0.0) return vec3(0.0);
+    vec2 uv = vec2(dot(v, c.xyz), dot(v, cross(c.xyz, d))) / (along * c.w) * 0.5 + 0.5;
+    // A picture's first row, its top, is where its coordinates start.
+    uv = clamp(vec2(uv.x, 1.0 - uv.y), vec2(0.002), vec2(0.998));
+    return textureLod(cookies, lightExtras[i].xy + uv * 0.5, 0.0).rgb;
 }
 
 // What a level's reflection probe shows along r from p, roughened by rough,
@@ -854,9 +898,11 @@ struct Surface {
     vec3 meshPosition; // in the mesh's own space, before its Transform
     vec3 meshNormal;   // length 1, in the mesh's own space
     vec4 vertexColor;  // the mesh's, tinted, linear, before the material's color and texture
+    vec4 values;       // the Material's Values, as the game set them
 };
 
 #ifdef CUSTOM_SURFACE
+uniform vec4 materialValues;
 in vec3 meshPosition;
 in vec3 meshNormal;
 in mat3 normalTurn;
@@ -901,7 +947,7 @@ void main()
     float occlusion = 1.0;
     if (hasOcclusionTexture == 1) occlusion = mix(1.0, texture(occlusionTexture, uv).r, occlusionStrength);
 #ifdef CUSTOM_SURFACE
-    Surface s = Surface(albedo, glow, metal, rough, n, worldPosition, uv, time, meshPosition, normalize(meshNormal), color);
+    Surface s = Surface(albedo, glow, metal, rough, n, worldPosition, uv, time, meshPosition, normalize(meshNormal), color, materialValues);
     surface(s);
     albedo = s.color;
     glow = s.emission;
@@ -923,7 +969,7 @@ void main()
     if (alphaMode == 1 && albedo.a < alphaCutoff) discard;
     float alpha = alphaMode == 2 ? albedo.a : 1.0;
     if (unlit == 1) {
-        fragColor = vec4((albedo.rgb + glow) * alpha, alpha);
+        fragColor = vec4(finiteLight(albedo.rgb + glow) * alpha, alpha);
         return;
     }
     rough = clamp(rough, 0.04, 1.0);
@@ -948,7 +994,9 @@ void main()
             strength *= smoothstep(outer, inner, along);
         }
         if (hasLampShadows == 1 && strength > 0.0) strength *= lampShadow(i, n, l, distance);
-        light += shade(n, v, l, lightColors[i].rgb * strength, albedo.rgb, metal, rough, f0);
+        vec3 lamp = lightColors[i].rgb * strength;
+        if (hasCookies == 1 && strength > 0.0) lamp *= cookieAt(i, worldPosition);
+        light += shade(n, v, l, lamp, albedo.rgb, metal, rough, f0);
     }
 
     // The soft light of the sky and the ground, diffuse and reflected, the
@@ -1009,7 +1057,7 @@ void main()
         float amount = clamp((distance - fog.w * 0.1) / (fog.w * 0.9), 0.0, 1.0);
         light = mix(light, fog.rgb, amount);
     }
-    fragColor = vec4(light * alpha, alpha);
+    fragColor = vec4(finiteLight(light) * alpha, alpha);
 }
 #endif
 `
@@ -1096,6 +1144,8 @@ vec4 finished(vec2 uv)
     vec4 c = useBlur == 1 ? texture(blurred, uv) : texture(picture, uv);
     vec3 light = c.rgb;
     float a = c.a;
+    // What isn't a number, from whatever drew it, shows as nothing.
+    if (!(light.r + light.g + light.b + a < 1e30)) return vec4(0.0);
     if (glowStrength > 0.0) {
         vec3 g = texture(glow, uv).rgb * glowStrength;
         light += g;
@@ -1230,6 +1280,7 @@ func litFragment(fragment string) string {
 	fragment = strings.ReplaceAll(fragment, "DATA_WIDTH", strconv.Itoa(device.DataTextureWidth))
 	fragment = strings.ReplaceAll(fragment, "LAMP_TILE", strconv.Itoa(lampTile)+".0")
 	fragment = strings.ReplaceAll(fragment, "LAMP_ACROSS", strconv.Itoa(lampTilesAcross)+".0")
+	fragment = strings.ReplaceAll(fragment, "LAMP_NEAR", strconv.FormatFloat(lampShadowNear, 'f', 2, 32))
 	fragment = strings.ReplaceAll(fragment, "MIRROR_ROUGHNESS", strconv.FormatFloat(mirrorRoughness, 'f', 2, 32))
 	return strings.ReplaceAll(fragment, "PROBE_TEXELS", strconv.Itoa(probeTexels))
 }
@@ -1288,6 +1339,10 @@ type litProgram struct {
 	waterColor, waterClarity                    int32
 	waterWaves, waterFoam                       int32
 	haze, hazeHeight, hazeReach                 int32
+	hazeNoise, hazeNoiseSize                    int32
+	cookies, hasCookies                         int32
+	lightCookies, lightExtras                   int32
+	materialValues                              int32
 	bending                                     bendingUniforms
 }
 
@@ -1389,15 +1444,18 @@ type state3D struct {
 	lineMesh  device.Mesh
 	instances []float32 // the instances of the draw being built
 
-	shadowBent    *shadowProgram  // the shadow program that bends, once a pass needs it
-	decals        *decalProgram   // the program that presses decals, once a pass has one
-	outline       *outlineProgram // the programs that draw outlines, once a pass has one
-	outlineBent   *outlineProgram
-	hazeBlender   *hazeBlendProgram  // the program that lays haze over the pass, once a pass has haze
-	hazeTarget    device.WorkTarget  // the picture haze is walked into
-	animation     []float32          // the animated items' blocks, as the animation texture gets them
-	animationData device.DataTexture // the animation texture
-	resolution    float32            // the pass being drawn's share of the screen's pixels across
+	shadowBent     *shadowProgram  // the shadow program that bends, once a pass needs it
+	decals         *decalProgram   // the program that presses decals, once a pass has one
+	outline        *outlineProgram // the programs that draw outlines, once a pass has one
+	outlineBent    *outlineProgram
+	hazeBlender    *hazeBlendProgram // the program that lays haze over the pass, once a pass has haze
+	hazeTarget     device.WorkTarget // the picture haze is walked into
+	cookieTarget   device.WorkTarget // the pictures spotlights shine through
+	cookieMaker    *cookieProgram
+	cookiePictures [maxCookies]*Texture // what is in cookieTarget
+	animation      []float32            // the animated items' blocks, as the animation texture gets them
+	animationData  device.DataTexture   // the animation texture
+	resolution     float32              // the pass being drawn's share of the screen's pixels across
 }
 
 // programKind says which lit program a draw needs: with a game's own
@@ -1540,6 +1598,10 @@ func locateLit(program device.Program) litProgram {
 		waterColor: at("waterColor"), waterClarity: at("waterClarity"),
 		waterWaves: at("waterWaves"), waterFoam: at("waterFoam"),
 		haze: at("haze"), hazeHeight: at("hazeHeight"), hazeReach: at("hazeReach"),
+		hazeNoise: at("hazeNoise"), hazeNoiseSize: at("hazeNoiseSize"),
+		cookies: at("cookies"), hasCookies: at("hasCookies"),
+		lightCookies: at("lightCookies"), lightExtras: at("lightExtras"),
+		materialValues:    at("materialValues"),
 		reflectionCenters: at("reflectionCenters"), reflectionLows: at("reflectionLows"), reflectionHighs: at("reflectionHighs"),
 	}
 	for k := range maxReflections {
@@ -1635,6 +1697,7 @@ func (r *state3D) unload() {
 		device.UnloadProgram(r.hazeBlender.program)
 	}
 	device.UnloadWorkTarget(r.hazeTarget)
+	r.unloadCookies()
 	device.UnloadDataTexture(r.animationData)
 	r.unloadBloom()
 	r.unloadBlur()
@@ -1651,6 +1714,7 @@ const (
 	lightmapUnit    = 10 // past the animation's and the shape keys'
 	probesUnit      = 11
 	reflectionUnit  = 12 // and the three after it
+	cookieUnit      = 18 // past the pass's copy
 
 	// maxReflections is how many reflection probes a pass uses: the nearest
 	// to the camera.
@@ -1815,6 +1879,10 @@ func (r *state3D) draw(pass *pass3D) {
 	if lampShadowing {
 		r.drawLampShadows(&lamps, built, !shadows)
 	}
+	lightExtras, hasCookies := r.cookiesFor(lights.chosen, lights.cookies)
+	if hasCookies {
+		device.BindWorkTarget(cookieUnit, r.cookieTarget)
+	}
 
 	// The HDRI, when there is one, lights the pass in place of Sky and
 	// Ground.
@@ -1885,6 +1953,12 @@ func (r *state3D) draw(pass *pass3D) {
 			device.SetUniformVec4s(lit.lightPositions, lights.positions)
 			device.SetUniformVec4s(lit.lightColors, lights.colors)
 			device.SetUniformVec4s(lit.lightDirection, lights.directions)
+		}
+		device.SetUniformInt(lit.cookies, cookieUnit)
+		device.SetUniformInt(lit.hasCookies, boolInt(hasCookies))
+		if lights.count > 0 {
+			device.SetUniformVec4s(lit.lightCookies, lights.cookies)
+			device.SetUniformVec4s(lit.lightExtras, lightExtras)
 		}
 		for unit, at := range []int32{lit.baseTexture, lit.emissiveTexture, lit.metalRoughTexture, lit.normalTexture, lit.occlusionTexture} {
 			device.SetUniformInt(at, int32(unit))
@@ -1981,6 +2055,7 @@ func (r *state3D) draw(pass *pass3D) {
 		device.SetUniform(lit.alphaCutoff, 1, [4]float32{m.alphaCutoff})
 		device.SetUniformInt(lit.unlit, boolInt(m.unlit))
 		device.SetUniform(lit.toonBands, 1, [4]float32{float32(m.toon)})
+		device.SetUniform(lit.materialValues, 4, m.values)
 		tiling := m.tiling
 		if tiling == [2]float32{} {
 			tiling = [2]float32{1, 1}
@@ -2141,6 +2216,9 @@ func (r *state3D) draw(pass *pass3D) {
 			device.SetUniform(p.viewSize, 2, [4]float32{float32(target.Width), float32(target.Height)})
 			device.SetUniform(p.haze, 4, env.haze)
 			device.SetUniform(p.hazeHeight, 1, [4]float32{env.hazeHeight})
+			drifted := env.hazeDrift.Scale(pass.time)
+			device.SetUniform(p.hazeNoise, 4, [4]float32{drifted.X, drifted.Y, drifted.Z, env.hazeNoise})
+			device.SetUniform(p.hazeNoiseSize, 1, [4]float32{env.hazeNoiseSize})
 			device.SetUniform(p.hazeReach, 1, [4]float32{env.shadowDistance})
 			device.DrawFullscreen()
 			device.EndWork()

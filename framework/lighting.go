@@ -81,6 +81,15 @@ type Environment struct {
 	HazeColor  Color
 	HazeHeight float32
 
+	// HazeNoise makes the haze patchy instead of even, from 0, even, to 1,
+	// wisps with clear air between them, as much of it in all as without:
+	// a beam then shows drifting clouds. HazeNoiseSize is about how wide
+	// its patches are, in meters, 6 when zero, and HazeDrift how they move,
+	// in meters a second, with the wind.
+	HazeNoise     float32
+	HazeNoiseSize float32
+	HazeDrift     Vector3
+
 	// Exposure brightens or darkens the whole picture, as a camera's would:
 	// 1, as 0 counts, is as it is; 2 is twice as bright.
 	Exposure float32
@@ -166,6 +175,29 @@ type Light struct {
 	// point light's six: a pass gives shadows to the 4 nearest lamps that
 	// ask for them.
 	Shadows bool
+
+	// ShadowSoftness blurs the edges of the lamp's shadows by about this
+	// many texels of its shadow map, with Shadows: 0 is as sharp as the map
+	// gives, 2 soft, 8 very soft. It blurs the same angle seen from the
+	// lamp, so shadows soften with the distance from it. The light in Haze
+	// keeps its sharp shadows.
+	ShadowSoftness float32
+
+	// Cookie is a picture a spotlight shines through, as a slide in a
+	// projector: the light is multiplied by the picture's colors, on all
+	// the cone falls on and in the Haze, as if it were painted on a white
+	// wall. Its square just holds the cone, top up. A brighter ring, smudges
+	// and a ragged edge make a cheap flashlight; bars make a window; colors
+	// make stained glass. A point light ignores it, and a pass holds 4
+	// different pictures, each at 512 by 512: the rest aren't shone through.
+	Cookie *Texture
+
+	// HazeNear keeps the Haze by the lamp from burning into a solid bar: the
+	// air closer than about this many meters stops getting brighter as it
+	// nears the lamp, as a lamp is no point, with a beam's light only beginning
+	// to come together there. 1 suits a flashlight seen from behind it. 0 is
+	// a point. What the lamp lights is lit the same.
+	HazeNear float32
 }
 
 // maxLights is how many lights a pass uses: the nearest to the camera, when
@@ -187,7 +219,8 @@ func (s *Screen) AddLight(light Light) {
 type lightUniforms struct {
 	count                         int32
 	positions, colors, directions []float32
-	chosen                        []Light // the lights used, in the shader's order
+	cookies                       []float32 // each spotlight's right, and the tangent of half its cone, or zeros without a cookie
+	chosen                        []Light   // the lights used, in the shader's order
 }
 
 // lightsFor turns lights into what the lit shader reads, keeping the
@@ -227,6 +260,7 @@ func lightsFor(lights []Light, eye Vector3) lightUniforms {
 		u.colors = append(u.colors, color[0]*intensity, color[1]*intensity, color[2]*intensity, 0)
 		// A point light's direction says -2: a cone wider than any angle.
 		direction, inner, outer := Vector3{}, float32(-2), float32(-2)
+		var cookie [4]float32
 		if d := l.Direction.Normalize(); d != (Vector3{}) {
 			cone := l.Cone
 			if cone <= 0 {
@@ -236,7 +270,16 @@ func lightsFor(lights []Light, eye Vector3) lightUniforms {
 			direction = d
 			outer = float32(math.Cos(half))
 			inner = float32(math.Cos(half * 0.8))
+			if l.Cookie != nil {
+				up := Vector3{Y: 1}
+				if math.Abs(float64(d.Y)) > 0.999 {
+					up = Vector3{Z: 1}
+				}
+				right := d.Cross(up).Normalize()
+				cookie = [4]float32{right.X, right.Y, right.Z, float32(math.Tan(half))}
+			}
 		}
+		u.cookies = append(u.cookies, cookie[:]...)
 		u.directions = append(u.directions, direction.X, direction.Y, direction.Z, inner)
 		u.colors[len(u.colors)-1] = outer
 	}
@@ -255,6 +298,9 @@ type environmentUniforms struct {
 	fog               [4]float32 // color, then its distance in w; 0 for none
 	haze              [4]float32 // color, then how much it takes in a meter; 0 for none
 	hazeHeight        float32
+	hazeNoise         float32 // how patchy it is, from 0 to 1
+	hazeNoiseSize     float32 // how wide its patches are, in meters
+	hazeDrift         Vector3 // how its patches move, in meters a second
 	exposure          float32
 	shadows           bool
 	shadowDistance    float32
@@ -349,6 +395,12 @@ func (e Environment) uniforms() environmentUniforms {
 		}
 		u.haze = [4]float32{tint[0], tint[1], tint[2], e.Haze}
 		u.hazeHeight = max(e.HazeHeight, 0)
+		u.hazeNoise = Clamp(e.HazeNoise, 0, 1)
+		u.hazeNoiseSize = 6
+		if e.HazeNoiseSize > 0 {
+			u.hazeNoiseSize = e.HazeNoiseSize
+		}
+		u.hazeDrift = e.HazeDrift
 	}
 	if e.Exposure > 0 {
 		u.exposure = e.Exposure
