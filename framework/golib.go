@@ -208,6 +208,14 @@ type Config struct {
 	// player resizes the window freely.
 	FixedWindowSize bool
 
+	// PowerfulGraphicsCard asks for the NVIDIA card of a Windows laptop that has
+	// one beside the card built into its processor, which Windows otherwise
+	// picks. For a game that needs it, such as one with heavy 3D: it runs down
+	// the battery faster. Nothing happens with other cards, on other systems and
+	// in a browser, and the player's own choice comes first. Default: the system
+	// chooses.
+	PowerfulGraphicsCard bool
+
 	// Antialias smooths the edges of what the game draws: circles, lines,
 	// polygons and turned shapes get soft edges instead of steps. GoLib draws
 	// the screen at twice its width and height and shrinks it back, blending
@@ -338,6 +346,8 @@ func runWindow(game Game, config Config) error {
 		device.MeasureWindow() // on macOS, raylib can keep a wrong size from while the window opened
 		windowWidth, windowHeight := device.WindowSize()
 		framebufferWidth, framebufferHeight := device.FramebufferSize()
+		windowHeight -= display.hiddenRows()
+		framebufferHeight -= display.hiddenRows()
 		screenWidth, screenHeight, fit := screenForWindow(config, windowWidth, windowHeight, framebufferWidth, framebufferHeight)
 		if config.WindowScale != 0 && (windowWidth <= 0 || windowHeight <= 0) {
 			screenWidth, screenHeight = screen.width, screen.height
@@ -457,6 +467,11 @@ func openWindow(config Config, hidden bool) error {
 	if hidden {
 		width, height = min(width, 512), min(height, 512)
 	}
+	opened := func() {}
+	if config.PowerfulGraphicsCard {
+		opened = device.AskForPowerfulGraphicsCard()
+	}
+	defer opened()
 	if !device.OpenWindow(width, height, config.Title, hidden, !config.FixedWindowSize, config.HighDPI && !hidden) {
 		return fmt.Errorf("golib.Run: could not open a %dx%d window: see the raylib warnings above", config.Width, config.Height)
 	}

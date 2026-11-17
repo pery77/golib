@@ -225,13 +225,22 @@ func (w *window) apply(held bool) {
 		monitorX, monitorY, monitorWidth, monitorHeight := device.MonitorBounds()
 		device.SetWindowBorder(false)
 		device.SetWindowPosition(monitorX, monitorY)
-		device.SetWindowSize(monitorWidth, monitorHeight)
+		device.SetWindowSize(monitorWidth, monitorHeight+device.FullscreenExtraHeight())
 	} else {
 		device.SetWindowBorder(true)
 		device.SetWindowSize(w.width, w.height)
 		device.SetWindowPosition(w.x, w.y)
 	}
 	w.fullscreen = want
+}
+
+// hiddenRows returns how many rows at the bottom of the window are past the
+// monitor's edge now, which the game's screen stays out of.
+func (w *window) hiddenRows() int {
+	if w.fullscreen {
+		return device.FullscreenExtraHeight()
+	}
+	return 0
 }
 
 // fitScreen returns where a screen of screenWidth by screenHeight pixels goes

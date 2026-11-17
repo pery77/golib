@@ -283,7 +283,7 @@ func (w *window) placeWindow(held bool) {
 	_, x, y, monitorWidth, monitorHeight, _ := device.Monitor(w.moveTo - 1)
 	if w.fullscreen {
 		device.SetWindowPosition(x, y)
-		device.SetWindowSize(monitorWidth, monitorHeight)
+		device.SetWindowSize(monitorWidth, monitorHeight+device.FullscreenExtraHeight())
 		// Leaving fullscreen puts the window back on this monitor.
 		w.x, w.y, w.width, w.height = centered(w.width, w.height, x, y, monitorWidth, monitorHeight)
 	} else {

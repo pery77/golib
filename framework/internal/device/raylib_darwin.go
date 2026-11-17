@@ -108,6 +108,12 @@ func SetSystemFullscreen(on bool) {
 	}
 }
 
+// AskForPowerfulGraphicsCard is nothing here: macOS chooses the card itself.
+func AskForPowerfulGraphicsCard() (opened func()) { return func() {} }
+
+// FullscreenExtraHeight is 0: macOS's fullscreen is the system's own.
+func FullscreenExtraHeight() int { return 0 }
+
 // FullscreenLost reports whether the window is out of macOS's fullscreen
 // while golib had put it there: the player can leave it themselves, with the
 // window's green button.

@@ -242,6 +242,12 @@ func SetWindowBorder(on bool) {
 	js_().Call("setFullscreen", !on)
 }
 
+// AskForPowerfulGraphicsCard is nothing here: the browser chooses the card.
+func AskForPowerfulGraphicsCard() (opened func()) { return func() {} }
+
+// FullscreenExtraHeight is 0: fullscreen here is the browser's.
+func FullscreenExtraHeight() int { return 0 }
+
 // FullscreenLost reports whether the player left the fullscreen the game asked
 // for, with Esc or a phone's own gesture, so that golib.IsFullscreen tells the
 // truth and the next ask is heard. It stays true until the game asks again.
