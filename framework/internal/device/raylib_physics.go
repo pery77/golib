@@ -90,11 +90,14 @@ func loadNative() error {
 	return native.err
 }
 
-func floatsPointer(values []float32) uintptr {
+// floatsPointer returns where values start, for a call's arguments as
+// uintptr(floatsPointer(values)): only a conversion written there keeps values
+// in place until the call is over, as glCall says.
+func floatsPointer(values []float32) unsafe.Pointer {
 	if len(values) == 0 {
-		return 0
+		return nil
 	}
-	return uintptr(unsafe.Pointer(&values[0]))
+	return unsafe.Pointer(&values[0])
 }
 
 // NewPhysics makes a world of rigid bodies for up to maxBodies of them, or
@@ -134,7 +137,7 @@ func AddPhysicsMesh(p Physics, corners []float32, friction, restitution float32,
 	if moved {
 		more[9] = 1
 	}
-	id, _, _ := purego.SyscallN(native.addMesh, p.ID, floatsPointer(corners), uintptr(len(corners)/3), uintptr(unsafe.Pointer(&more[0])))
+	id, _, _ := purego.SyscallN(native.addMesh, p.ID, uintptr(floatsPointer(corners)), uintptr(len(corners)/3), uintptr(unsafe.Pointer(&more[0])))
 	runtime.KeepAlive(corners)
 	runtime.KeepAlive(&more)
 	return uint32(id)
@@ -143,7 +146,7 @@ func AddPhysicsMesh(p Physics, corners []float32, friction, restitution float32,
 // AddPhysicsBody adds a body as description says (see BodyShape), and
 // returns its id, or NoBody.
 func AddPhysicsBody(p Physics, description []float32) uint32 {
-	id, _, _ := purego.SyscallN(native.addBody, p.ID, floatsPointer(description))
+	id, _, _ := purego.SyscallN(native.addBody, p.ID, uintptr(floatsPointer(description)))
 	runtime.KeepAlive(description)
 	return uint32(id)
 }
@@ -167,13 +170,13 @@ func ReadPhysicsBodies(p Physics, ids []uint32, out []float32) {
 	if len(ids) == 0 {
 		return
 	}
-	purego.SyscallN(native.read, p.ID, uintptr(unsafe.Pointer(&ids[0])), uintptr(len(ids)), floatsPointer(out))
+	purego.SyscallN(native.read, p.ID, uintptr(unsafe.Pointer(&ids[0])), uintptr(len(ids)), uintptr(floatsPointer(out)))
 	runtime.KeepAlive(ids)
 	runtime.KeepAlive(out)
 }
 
 // SetPhysicsBody changes a body as what says (see SetPlace), from values.
 func SetPhysicsBody(p Physics, id uint32, what int, values []float32) {
-	purego.SyscallN(native.set, p.ID, uintptr(id), uintptr(what), floatsPointer(values))
+	purego.SyscallN(native.set, p.ID, uintptr(id), uintptr(what), uintptr(floatsPointer(values)))
 	runtime.KeepAlive(values)
 }

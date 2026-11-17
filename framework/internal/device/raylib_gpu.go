@@ -342,7 +342,12 @@ func SetCullFront(on bool) {
 	glCall(gl.Enable, glCullFace)
 }
 
-// glCall calls an OpenGL function with integer and pointer arguments.
+// glCall calls an OpenGL function with integer and pointer arguments. The
+// directive keeps what a pointer argument points to on the heap: without it,
+// a stack that grows on the way into the call moves a local variable away
+// from the address the function gets, so it reads or writes old memory.
+//
+//go:uintptrescapes
 func glCall(fn uintptr, args ...uintptr) uintptr {
 	r, _, _ := purego.SyscallN(fn, args...)
 	return r
@@ -409,15 +414,15 @@ func NewMesh(layout int, vertices []float32, indices []uint32, lines bool) Mesh 
 
 // fillMesh puts vertices and indices into the buffers of m, which is bound.
 func fillMesh(m *Mesh, vertices []float32, indices []uint32) {
-	var vertexData, indexData uintptr
+	var vertexData, indexData unsafe.Pointer
 	if len(vertices) > 0 {
-		vertexData = uintptr(unsafe.Pointer(&vertices[0]))
+		vertexData = unsafe.Pointer(&vertices[0])
 	}
 	if len(indices) > 0 {
-		indexData = uintptr(unsafe.Pointer(&indices[0]))
+		indexData = unsafe.Pointer(&indices[0])
 	}
-	glCall(gl.BufferData, glArrayBuffer, uintptr(len(vertices)*4), vertexData, glStaticDraw)
-	glCall(gl.BufferData, glElementArrayBuffer, uintptr(len(indices)*4), indexData, glStaticDraw)
+	glCall(gl.BufferData, glArrayBuffer, uintptr(len(vertices)*4), uintptr(vertexData), glStaticDraw)
+	glCall(gl.BufferData, glElementArrayBuffer, uintptr(len(indices)*4), uintptr(indexData), glStaticDraw)
 	runtime.KeepAlive(vertices)
 	runtime.KeepAlive(indices)
 	m.count = int32(len(indices))
@@ -473,7 +478,7 @@ func NewProgram(vertex, fragment string) (Program, error) {
 func compileShader(kind uintptr, source string) (uintptr, error) {
 	shader := glCall(gl.CreateShader, kind)
 	text := glString(source)
-	pointer := uintptr(unsafe.Pointer(&text[0]))
+	pointer := unsafe.Pointer(&text[0])
 	glCall(gl.ShaderSource, shader, 1, uintptr(unsafe.Pointer(&pointer)), 0)
 	runtime.KeepAlive(text)
 	glCall(gl.CompileShader, shader)
