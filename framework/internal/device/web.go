@@ -230,6 +230,22 @@ func SetWindowSize(width, height int) {}
 // SetWindowPosition is nothing here.
 func SetWindowPosition(x, y int) {}
 
+// SetWindowFrame and SetWindowOnTop are nothing here: a page has no frame of
+// its own and sits in its tab.
+func SetWindowFrame(on bool) {}
+
+func SetWindowOnTop(on bool) {}
+
+// InSystemFullscreen is always false here: see HasSystemFullscreen.
+func InSystemFullscreen() bool {
+	return false
+}
+
+// WorkArea returns the canvas, as MonitorBounds does.
+func WorkArea() (x, y, width, height int) {
+	return 0, 0, frame.width, frame.height
+}
+
 // SetWindowMinSize is nothing here.
 func SetWindowMinSize(width, height int) {}
 

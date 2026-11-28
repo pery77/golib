@@ -180,6 +180,24 @@ func SetWindowBorder(on bool) {
 	}
 }
 
+// SetWindowFrame shows or hides the window's title bar and edges while the
+// game is in a window, for one that sits on the desktop as a panel does.
+func SetWindowFrame(on bool) {
+	SetWindowBorder(on)
+}
+
+// SetWindowOnTop keeps the window over other programs' windows, or lets them
+// cover it again. On macOS it also shows on every desktop (see
+// joinEveryDesktop in raylib_darwin.go).
+func SetWindowOnTop(on bool) {
+	if on {
+		rl.SetWindowState(rl.FlagWindowTopmost)
+	} else {
+		rl.ClearWindowState(rl.FlagWindowTopmost)
+	}
+	joinEveryDesktop(on)
+}
+
 // MonitorBounds returns the position and size of the monitor the window is on.
 func MonitorBounds() (x, y, width, height int) {
 	monitor := rl.GetCurrentMonitor()

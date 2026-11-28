@@ -170,11 +170,16 @@ func WindowFocused() bool {
 // puts the window where it was, at the size it had. On macOS it is the
 // system's own fullscreen instead, which puts the window back by itself.
 type window struct {
-	fullscreen          bool // what is applied now
-	x, y, width, height int  // the window before it went fullscreen
-	mouseHidden         bool // the mouse pointer is hidden now
-	mouseLocked         bool // the mouse pointer is locked now
-	moveTo              int  // the monitor SetMonitor asked for, plus one, still to move to; 0 for none
+	fullscreen          bool    // what is applied now
+	x, y, width, height int     // the window before it went fullscreen
+	mouseHidden         bool    // the mouse pointer is hidden now
+	mouseLocked         bool    // the mouse pointer is locked now
+	moveTo              int     // the monitor SetMonitor asked for, plus one, still to move to; 0 for none
+	frameHidden         bool    // the window has no frame now, as SetWindowFrame(false) asked
+	onTop               bool    // the window stays over other programs' now
+	sliding             bool    // macOS was sliding the window out of its fullscreen at the last frame
+	settleUntil         float64 // until when, by device.Time, the window is kept as asked after macOS's fullscreen
+	asked               *[4]int // where and how large the game last asked the window to be, since that fullscreen
 }
 
 // apply switches the window to match fullscreenWanted, locks the mouse
@@ -214,6 +219,12 @@ func (w *window) apply(held bool) {
 	// nothing is held.
 	if device.HasSystemFullscreen() {
 		if !held {
+			// macOS only takes a window with its frame into its
+			// fullscreen; dress takes it away again on the way out.
+			if want && w.frameHidden {
+				device.SetWindowFrame(true)
+				w.frameHidden = false
+			}
 			device.SetSystemFullscreen(want)
 			w.fullscreen = want
 		}
@@ -227,7 +238,7 @@ func (w *window) apply(held bool) {
 		device.SetWindowPosition(monitorX, monitorY)
 		device.SetWindowSize(monitorWidth, monitorHeight)
 	} else {
-		device.SetWindowBorder(true)
+		device.SetWindowBorder(!w.frameHidden)
 		device.SetWindowSize(w.width, w.height)
 		device.SetWindowPosition(w.x, w.y)
 	}

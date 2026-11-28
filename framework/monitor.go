@@ -26,10 +26,14 @@ type Monitor struct {
 // What the game asked for, and what Run last saw, kept in step at the start of
 // every frame.
 var (
-	monitorWanted    atomic.Int32  // the monitor SetMonitor asked for, plus one; 0 for none
-	windowSizeWanted atomic.Uint64 // the width and height SetWindowSize asked for, packed; 0 for none
-	windowSizeSeen   atomic.Uint64 // the window's size out of fullscreen, as Run last saw it, packed; 0 before
-	frameRateWanted  atomic.Int32  // the frames a second SetFrameRate asked for; 0 for no change
+	monitorWanted    atomic.Int32           // the monitor SetMonitor asked for, plus one; 0 for none
+	windowSizeWanted atomic.Uint64          // the width and height SetWindowSize asked for, packed; 0 for none
+	windowSizeSeen   atomic.Uint64          // the window's size out of fullscreen, as Run last saw it, packed; 0 before
+	positionWanted   atomic.Pointer[[2]int] // where SetWindowPosition asked for, from the monitor's corner; nil for none
+	frameHidden      atomic.Bool            // SetWindowFrame(false) asked for a window without its frame
+	onTopWanted      atomic.Bool            // SetWindowOnTop(true) asked for a window over other programs'
+	workAreaSeen     atomic.Pointer[[4]int] // the monitor's free part, as Run last looked; nil before
+	frameRateWanted  atomic.Int32           // the frames a second SetFrameRate asked for; 0 for no change
 	monitorsSeen     atomic.Pointer[[]Monitor]
 	monitorNow       atomic.Int32
 	displayScale     atomic.Uint32 // math.Float32bits of DisplayScale's answer; 0 before Run looks
@@ -129,6 +133,75 @@ func SetWindowSize(width, height int) {
 func WindowSize() (width, height int) {
 	size := windowSizeSeen.Load()
 	return int(size >> 32), int(uint32(size))
+}
+
+// SetWindowPosition moves the game's window so that its top-left corner is x,
+// y pixels from the top-left corner of the monitor it is on, in the units
+// SetWindowSize takes, from the next frame, or from the first one when called
+// before Run. SetWindowSize centers the window, so a game that wants both
+// asks for both, in any order: the size comes first. With WorkArea it puts a
+// window against an edge of the screen:
+//
+//	x, y, width, height := golib.WorkArea()
+//	golib.SetWindowSize(width, 120)
+//	golib.SetWindowPosition(x, y+height-120) // along the bottom, above the taskbar or the Dock
+//
+// A game in fullscreen is moved once it leaves it. The call is ignored in a
+// browser, where the page stays where it is, and under golib shot.
+func SetWindowPosition(x, y int) {
+	positionWanted.Store(&[2]int{x, y})
+}
+
+// WorkArea returns the part of the monitor the game's window is on that the
+// system leaves free for windows, without the menu bar and the Dock on macOS
+// or the taskbar on Windows, as Run last looked, once a second: its top-left
+// corner, counted from the monitor's, and its size, in the units
+// SetWindowSize and SetWindowPosition take. On Linux it is the whole monitor,
+// whatever panels the desktop has. In a browser it is the canvas. It is all
+// zeros before Run opens the window, under golib shot and in tests.
+func WorkArea() (x, y, width, height int) {
+	if seen := workAreaSeen.Load(); seen != nil {
+		return seen[0], seen[1], seen[2], seen[3]
+	}
+	return 0, 0, 0, 0
+}
+
+// SetWindowFrame takes away the title bar and the edges the system draws
+// around the game's window, or brings them back, from the next frame, or
+// from the first one when called before Run. Without them the player can't
+// move the window, resize it or close it with the mouse: the game places it,
+// with SetWindowSize and SetWindowPosition, and gives the player a way to
+// quit or to get the frame back. With SetWindowOnTop it makes a game that
+// sits at an edge of the screen while the player uses other programs:
+//
+//	func (g *game) dock(on bool) {
+//		golib.SetWindowFrame(!on)
+//		golib.SetWindowOnTop(on)
+//		if on {
+//			x, y, width, height := golib.WorkArea()
+//			golib.SetWindowSize(width, 120)
+//			golib.SetWindowPosition(x, y+height-120)
+//		} else {
+//			golib.SetWindowSize(1280, 720)
+//		}
+//	}
+//
+// Fullscreen has no frame either way; a game without its frame gets it back
+// to enter macOS's fullscreen, and loses it again when it leaves. Ignored in
+// a browser and under golib shot.
+func SetWindowFrame(on bool) {
+	frameHidden.Store(!on)
+}
+
+// SetWindowOnTop keeps the game's window over the windows of other programs,
+// also while the player works in them, or lets them cover it again, from the
+// next frame, or from the first one when called before Run. The game goes on
+// updating there unless Config.PauseUnfocused stops it. On macOS the window
+// also follows the player from one desktop to the next; another program's
+// fullscreen still covers it. Ignored in a browser and under golib shot. See
+// SetWindowFrame.
+func SetWindowOnTop(on bool) {
+	onTopWanted.Store(on)
 }
 
 // noteWindowSize keeps a window's size for WindowSize, unless it is in
@@ -233,6 +306,8 @@ func lookAtMonitors() {
 	if scale := device.DisplayScale(); scale > 0 {
 		displayScale.Store(math.Float32bits(scale))
 	}
+	x, y, width, height := device.WorkArea()
+	workAreaSeen.Store(&[4]int{x, y, width, height})
 }
 
 // centered returns where a window of width by height pixels goes on a monitor
@@ -243,23 +318,51 @@ func centered(width, height, x, y, monitorWidth, monitorHeight int) (int, int, i
 	return x + (monitorWidth-width)/2, y + (monitorHeight-height)/2, width, height
 }
 
-// placeWindow applies what SetFrameRate, SetWindowSize and SetMonitor asked
-// for since the last frame, to the window w.
+// placeWindow applies what SetFrameRate, SetWindowFrame, SetWindowOnTop,
+// SetWindowSize, SetMonitor and SetWindowPosition asked for since the last
+// frame, to the window w.
 func (w *window) placeWindow(held bool) {
 	width, height := device.WindowSize()
 	noteWindowSize(w.fullscreen, width, height)
 	if fps := frameRateWanted.Swap(0); fps > 0 {
 		device.SetTargetFPS(int(fps))
 	}
-	if size := windowSizeWanted.Swap(0); size != 0 {
+	// While macOS slides the window out of its fullscreen, the window's
+	// size, place and frame are AppKit's: what the game asked for waits.
+	if !w.fullscreen && device.InSystemFullscreen() {
+		w.sliding = true
+		return
+	}
+	if w.sliding {
+		w.sliding = false
+		w.settleUntil = device.Time() + settleSeconds
+		w.asked = nil
+	}
+	// The desktop the window is back on gets its menu bar and its Dock back
+	// a moment later, when WorkArea changes, and macOS then resizes a window
+	// without a frame: for that moment golib looks every frame, and puts the
+	// window back as the game asked.
+	settling := device.Time() < w.settleUntil
+	if settling {
+		lookAtMonitors()
+	}
+	w.dress()
+	if size := windowSizeWanted.Load(); size != 0 {
 		width, height := int(size>>32), int(uint32(size))
-		if w.fullscreen {
+		switch {
+		case w.fullscreen && device.HasSystemFullscreen():
+			// macOS puts the window back as it was before its fullscreen:
+			// the size waits until then.
+		case w.fullscreen:
+			windowSizeWanted.CompareAndSwap(size, 0)
 			w.width, w.height = width, height // for when it leaves fullscreen
-		} else {
+		default:
+			windowSizeWanted.CompareAndSwap(size, 0)
 			x, y, monitorWidth, monitorHeight := device.MonitorBounds()
 			x, y, width, height = centered(width, height, x, y, monitorWidth, monitorHeight)
 			device.SetWindowSize(width, height)
 			device.SetWindowPosition(x, y)
+			w.asked = &[4]int{x, y, width, height}
 		}
 		// The size to come back to, even when fullscreen starts before the
 		// window is seen at it, as Config.Fullscreen's first frame does.
@@ -268,6 +371,54 @@ func (w *window) placeWindow(held bool) {
 	if wanted := int(monitorWanted.Swap(0)) - 1; wanted >= 0 && wanted < device.MonitorCount() && wanted != device.CurrentMonitor() {
 		w.moveTo = wanted + 1
 	}
+	w.changeMonitor(held)
+	// Last, so the place a game asks for stands over the centering of a new
+	// size and of a new monitor. It waits for a window out of fullscreen.
+	if w.moveTo == 0 && !w.fullscreen && !fullscreenWanted.Load() {
+		if at := positionWanted.Swap(nil); at != nil {
+			x, y, _, _ := device.MonitorBounds()
+			device.SetWindowPosition(x+at[0], y+at[1])
+			if w.asked != nil {
+				w.asked[0], w.asked[1] = x+at[0], y+at[1]
+			}
+		}
+	}
+	if settling && w.frameHidden && w.asked != nil && !w.fullscreen && w.moveTo == 0 {
+		if width, height := device.WindowSize(); width != w.asked[2] || height != w.asked[3] {
+			device.SetWindowSize(w.asked[2], w.asked[3])
+			device.SetWindowPosition(w.asked[0], w.asked[1])
+		}
+	}
+}
+
+// settleSeconds is how long after macOS's fullscreen golib keeps the window
+// as the game asked (see placeWindow).
+const settleSeconds = 1.5
+
+// dress gives the window the frame and the place over other windows that
+// SetWindowFrame and SetWindowOnTop asked for, while it is a window: in
+// fullscreen, and on its way there, it keeps what it has.
+func (w *window) dress() {
+	if w.fullscreen || fullscreenWanted.Load() {
+		return
+	}
+	if hide := frameHidden.Load(); hide != w.frameHidden {
+		// Without its title bar the drawing area would take its room on
+		// macOS, and give it back with it: the area keeps its size.
+		width, height := device.WindowSize()
+		device.SetWindowFrame(!hide)
+		device.SetWindowSize(width, height)
+		w.frameHidden = hide
+	}
+	if top := onTopWanted.Load(); top != w.onTop {
+		device.SetWindowOnTop(top)
+		w.onTop = top
+	}
+}
+
+// changeMonitor moves the window to the monitor SetMonitor asked for, if it
+// asked for one.
+func (w *window) changeMonitor(held bool) {
 	if w.moveTo == 0 {
 		return
 	}
