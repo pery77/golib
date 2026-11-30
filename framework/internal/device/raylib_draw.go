@@ -265,6 +265,33 @@ func BeginBlendPremultiplied() {
 // EndBlend goes back to blending normally.
 func EndBlend() {
 	rl.EndBlendMode()
+	blendNormally()
+}
+
+// keepOpacity is whether normal blending keeps a true opacity in what it
+// draws into: see SetKeepOpacity.
+var keepOpacity bool
+
+// SetKeepOpacity chooses what normal blending leaves in the opacity of the
+// pixels it draws over. raylib's own squares the opacity of a see-through
+// shape drawn over nothing, which no one sees in a window that is opaque
+// anyway. A see-through window shows its pixels over the desktop by their
+// opacity, so with on, normal blending adds opacities up as they are: a
+// shape half see-through over nothing leaves half, and the colors under it
+// multiplied by it, which is what the systems' compositors expect.
+func SetKeepOpacity(on bool) {
+	keepOpacity = on
+	rl.EndBlendMode()
+	blendNormally()
+}
+
+// blendNormally makes normal blending the one SetKeepOpacity chose, after
+// raylib went back to its own.
+func blendNormally() {
+	if keepOpacity {
+		rl.SetBlendFactorsSeparate(glSrcAlpha, glOneMinusSrcAlpha, glOne, glOneMinusSrcAlpha, glFuncAdd, glFuncAdd)
+		rl.BeginBlendMode(rl.BlendCustomSeparate)
+	}
 }
 
 // MakeOpaque sets the opacity of every pixel in rect to 1, leaving its
@@ -277,7 +304,7 @@ func MakeOpaque(rect Rectangle) {
 	rl.SetBlendFactorsSeparate(glZero, glOne, glOne, glOne, glFuncAdd, glFuncAdd)
 	rl.BeginBlendMode(rl.BlendCustomSeparate)
 	DrawRectangle(rect, White)
-	rl.EndBlendMode()
+	EndBlend()
 }
 
 // NewShader compiles a post-processing shader from the source of a fragment

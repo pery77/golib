@@ -433,3 +433,7 @@ func SetShaderValues(shader Shader, location int32, values []float32) {
 	push(opShaderValues, float32(shader.ID), float32(location), float32(len(values)),
 		four[0], four[1], four[2], four[3])
 }
+
+// SetKeepOpacity is nothing here: a page's canvas is never see-through, so
+// nobody sees the opacity its drawing leaves.
+func SetKeepOpacity(on bool) {}

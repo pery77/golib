@@ -482,10 +482,11 @@ func runShots(game Game, config Config, plan *shotPlan) error {
 			// the mouse.
 			x, y := plan.input.pointerAt(frame)
 			render.pointer = pointerAt(x, y, plan.input.mouseMovedBy(frame))
+			render.seeThrough = transparentWindow(config)
 			if err := render.present(&picture, whole, float32(frame)*updateStep); err != nil {
 				return err
 			}
-			if err := savePicture(picture, filepath.Join(plan.dir, shotFileName(frame)), saveScale); err != nil {
+			if err := savePicture(picture, filepath.Join(plan.dir, shotFileName(frame)), saveScale, render.seeThrough); err != nil {
 				return err
 			}
 			next++
@@ -500,9 +501,10 @@ func runShots(game Game, config Config, plan *shotPlan) error {
 
 // savePicture writes what was drawn into target to a PNG file, scale times as
 // large: whole-number nearest neighbour, the way the window enlarges pixel
-// art, so a bigger picture shows exactly the pixels the game drew.
-func savePicture(target device.Target, path string, scale int) error {
-	if !device.SavePicture(target, path, scale) {
+// art, so a bigger picture shows exactly the pixels the game drew. With
+// opacity, the picture keeps the opacity the game left in its pixels.
+func savePicture(target device.Target, path string, scale int, opacity bool) error {
+	if !device.SavePicture(target, path, scale, opacity) {
 		return fmt.Errorf("golib.Run: could not save the screenshot %s", path)
 	}
 	return nil

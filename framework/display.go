@@ -178,6 +178,7 @@ type window struct {
 	frameHidden         bool    // the window has no frame now, as SetWindowFrame(false) asked
 	onTop               bool    // the window stays over other programs' now
 	sliding             bool    // macOS was sliding the window out of its fullscreen at the last frame
+	mouseThrough        bool    // the window lets the mouse through now, outside SetMouseAreas' areas
 	settleUntil         float64 // until when, by device.Time, the window is kept as asked after macOS's fullscreen
 	asked               *[4]int // where and how large the game last asked the window to be, since that fullscreen
 }

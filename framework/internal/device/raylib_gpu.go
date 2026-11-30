@@ -563,7 +563,11 @@ func End3D(compose Program) {
 	glCall(gl.BindTexture, glTexture2D, 0)
 	glCall(gl.BindVertexArray, 0)
 	glCall(gl.Enable, glCullFace)
-	glCall(gl.BlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
+	if keepOpacity { // normal blending, as SetKeepOpacity chose it
+		glCall(gl.BlendFuncSeparate, glSrcAlpha, glOneMinusSrcAlpha, glOne, glOneMinusSrcAlpha)
+	} else {
+		glCall(gl.BlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
+	}
 	glCall(gl.UseProgram, 0)
 }
 

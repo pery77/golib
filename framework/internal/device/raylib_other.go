@@ -43,3 +43,7 @@ func InSystemFullscreen() bool {
 // joinEveryDesktop is nothing here: Windows and Linux leave a window on the
 // desktop it is on.
 func joinEveryDesktop(on bool) {}
+
+// dropWindowShadow is nothing here: Windows and Linux draw no shadow around
+// a window without a frame.
+func dropWindowShadow() {}

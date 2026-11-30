@@ -12,7 +12,8 @@
 // raylib_darwin.go holds what the window needs on macOS alone, and
 // raylib_other.go the same functions for Windows and Linux. workarea_*.go
 // ask Windows which part of a monitor its taskbar leaves free, and give the
-// whole monitor on Linux. steam*.go call
+// whole monitor on Linux; pointer_*.go ask Windows where the mouse pointer
+// is, and have no answer on Linux. steam*.go call
 // Valve's Steamworks API in a desktop build with the tag steam, and do
 // nothing in any other build. language_*.go
 // ask each desktop system for its languages: Windows, macOS, and the

@@ -47,6 +47,9 @@ var (
 	selInitWithData            = objc.RegisterName("initWithData:")
 	selScreen                  = objc.RegisterName("screen")
 	selPresentationOptions     = objc.RegisterName("presentationOptions")
+	selMouseLocation           = objc.RegisterName("mouseLocation")
+	selContentRectForFrameRect = objc.RegisterName("contentRectForFrameRect:")
+	selSetHasShadow            = objc.RegisterName("setHasShadow:")
 	selVisibleFrame            = objc.RegisterName("visibleFrame")
 	selCollectionBehavior      = objc.RegisterName("collectionBehavior")
 	selSetCollectionBehavior   = objc.RegisterName("setCollectionBehavior:")
@@ -68,6 +71,27 @@ const nsApplicationPresentationFullScreenBits = 1<<0 | 1<<2 | 1<<10
 
 // nsRect is AppKit's NSRect.
 type nsRect struct{ X, Y, Width, Height float64 }
+
+// nsPoint is AppKit's NSPoint.
+type nsPoint struct{ X, Y float64 }
+
+// PointerPosition returns where the mouse pointer is, in window pixels as
+// MousePosition gives it, asking macOS instead of the window: a window that
+// lets the mouse through (SetMousePassthrough) hears nothing of it. AppKit
+// counts both from the bottom of the screen.
+func PointerPosition() (x, y float32, ok bool) {
+	at := objc.Send[nsPoint](objc.ID(objc.GetClass("NSEvent")), selMouseLocation)
+	window := nsWindow()
+	area := objc.Send[nsRect](window, selContentRectForFrameRect, objc.Send[nsRect](window, selFrame))
+	return float32(at.X - area.X), float32(area.Y + area.Height - at.Y), true
+}
+
+// dropWindowShadow takes away the shadow macOS draws around a window. Around
+// a see-through one it follows the shape of what the game drew when the
+// window opened, and stays there, like a ghost, as the drawing changes.
+func dropWindowShadow() {
+	nsWindow().Send(selSetHasShadow, false)
+}
 
 // windowMeasured is whether MeasureWindow has seen raylib keep the window's
 // own size. It checks no more after that: the wrong size only comes while
