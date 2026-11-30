@@ -218,6 +218,18 @@ type Config struct {
 	// pixels to draw, which a 2D game hardly notices. Ignored with PixelArt,
 	// whose steps are its look. Default: off.
 	Antialias bool
+
+	// Transparent makes the window's background see-through: where the game
+	// leaves the screen clear, with screen.Clear(golib.Blank), the desktop
+	// and the programs under the window show, and what it draws half
+	// see-through lets them show through by as much. For a game that floats
+	// its panels over the desktop: see SetMouseAreas, which lets the mouse
+	// through the clear parts, and SetWindowFrame, since a frame would stay
+	// around it. A window is made so when it opens. In fullscreen the game
+	// is opaque, with black where it left the screen clear. Screenshots from
+	// golib shot keep the opacity in their PNG files. Ignored in a browser.
+	// Default: off.
+	Transparent bool
 }
 
 // Game is the interface every GoLib game implements.
@@ -374,6 +386,14 @@ func runWindow(game Game, config Config) error {
 		queue.readKeyboard(deviceKeyDown, deviceKeyPressed)
 		queue.readText(device.TypedText())
 		pointerX, pointerY := device.MousePosition()
+		pointerInWindow := device.MouseInWindow()
+		// A game with SetMouseAreas lets the mouse through the rest of its
+		// window, which then hears nothing of it: the system says where the
+		// pointer is.
+		if x, y, ok := display.shareMouse(fit, screenWidth, screenHeight); ok {
+			pointerX, pointerY = x, y
+			pointerInWindow = x >= 0 && y >= 0 && x < float32(windowWidth) && y < float32(windowHeight)
+		}
 		mouseX, mouseY := toScreen(pointerX, pointerY, fit, screenWidth, screenHeight)
 		spriteX, spriteY := mouseX, mouseY // the mouse sprite follows the mouse, not a finger
 		// The oldest finger on a touch screen moves the mouse pointer and holds
@@ -420,7 +440,9 @@ func runWindow(game Game, config Config) error {
 		if err := render.drawScene(scene, screen); err != nil {
 			return err
 		}
-		render.pointer = pointerAt(spriteX, spriteY, device.MouseInWindow() && !display.mouseLocked)
+		render.pointer = pointerAt(spriteX, spriteY, pointerInWindow && !display.mouseLocked)
+		// In fullscreen there is nothing to see through to.
+		render.seeThrough = transparentWindow(config) && !display.fullscreen
 		if err := render.present(nil, fit, float32(updates)*updateStep); err != nil {
 			return err
 		}
@@ -463,6 +485,12 @@ func runUpdates(scene Game, input *Input, fill func(*Input), updates int) (Game,
 	return scene, false, nil
 }
 
+// transparentWindow reports whether the game's window is a see-through one:
+// Config.Transparent, where the backend has such windows.
+func transparentWindow(config Config) bool {
+	return config.Transparent && device.TransparentWindows
+}
+
 // openWindow opens the game window, hidden if asked to.
 func openWindow(config Config, hidden bool) error {
 	// Run scales the screen to fit, so the player may resize the window,
@@ -474,9 +502,10 @@ func openWindow(config Config, hidden bool) error {
 	if hidden {
 		width, height = min(width, 512), min(height, 512)
 	}
-	if !device.OpenWindow(width, height, config.Title, hidden, !config.FixedWindowSize, config.HighDPI && !hidden) {
+	if !device.OpenWindow(width, height, config.Title, hidden, !config.FixedWindowSize, config.HighDPI && !hidden, transparentWindow(config)) {
 		return fmt.Errorf("golib.Run: could not open a %dx%d window: see the raylib warnings above", config.Width, config.Height)
 	}
+	device.SetKeepOpacity(transparentWindow(config))
 	if !hidden {
 		device.SetWindowMinSize(max(config.Width/4, 1), max(config.Height/4, 1))
 		if config.PixelArt && config.WindowScale == 0 {

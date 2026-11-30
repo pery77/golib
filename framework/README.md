@@ -26,6 +26,7 @@ For AI agents writing game code with GoLib, and for anyone who wants the whole f
 | Go fullscreen, add a CRT look | `golib.SetFullscreen`, `golib.NewShader`, `golib.SetPostProcess` | [Window, fullscreen and screen effects](#window-fullscreen-and-screen-effects) |
 | Open the window as the player left it | `golib.WindowSize`, `golib.SetWindowSize`, `golib.SetMonitor` | [Window, fullscreen and screen effects](#window-fullscreen-and-screen-effects) |
 | Keep the game at an edge of the screen, over other programs | `golib.SetWindowFrame`, `golib.SetWindowOnTop`, `golib.SetWindowPosition`, `golib.WorkArea` | [Window, fullscreen and screen effects](#window-fullscreen-and-screen-effects) |
+| Float panels over the desktop, outside a rectangle | `golib.Config.Transparent`, `golib.SetMouseAreas`, `screen.Clear(golib.Blank)` | [Window, fullscreen and screen effects](#window-fullscreen-and-screen-effects) |
 | Remember high scores, settings and progress | `golib.SaveData`, `golib.LoadData` | [Saving data](#saving-data) |
 | Start in the player's language | `golib.ChooseLanguage`, `golib.SystemLanguages` | [The player's language](#the-players-language) |
 | Show which build the player has | `golib.GameVersion` | [The game's version](#the-games-version) |
@@ -116,6 +117,7 @@ func main() {
 | `Config.FixedWindowSize` | `false` | The player can't resize the window by its edges or maximize it, for a game that offers window sizes in its settings with `SetWindowSize`, which still changes it, as `SetFullscreen` does. Ignored in a browser, where the canvas follows the page. |
 | `Config.FillWindow` | `false` | The screen takes the window's shape, in a window and in fullscreen, so there are no black bars: `Width` by `Height` is the smallest it gets, and it grows wider or taller at the same scale, 1280 by 800 on a 1920 by 1200 monitor and 1720 by 720 on an ultrawide one. For tools, editors and games whose layout can stretch. Lay the game out from `screen.Width()` and `screen.Height()` in each `Draw`, and keep them for `Update`, which runs first; a camera passed to `screen.SetCamera` takes the screen's size. With `PixelArt` the scale stays whole, and less than one screen pixel is cut at the edges. Ignored when `WindowScale` is positive. `golib shot` takes `Width` by `Height` pictures. |
 | `Config.Antialias` | `false` | Smooth edges on what the game draws: circles, lines, polygons and turned shapes get soft edges instead of steps. GoLib draws the screen at twice its width and height and shrinks it back, blending every four pixels into one, before the post-processing shaders and the window get it, so sizes, cameras, text and shaders work as they do without it, and `golib shot` pictures show it. Text in a font from a file is drawn twice as large too, so it stays sharp in a window larger than the screen. It costs four times the pixels to draw, which a 2D game hardly notices. For games drawn with shapes; ignored with `PixelArt`, whose steps are its look. |
+| `Config.Transparent` | `false` | A see-through window: where the game leaves the screen clear, with `screen.Clear(golib.Blank)`, the desktop and the programs under the window show, and what it draws half see-through lets them show through by as much. For a game that floats panels over the desktop: `SetMouseAreas` lets the mouse through the clear parts, and `SetWindowFrame(false)` takes away the frame that would stay around them. A window is made so when it opens. In fullscreen the game is opaque, on black. `golib shot` pictures keep the opacity. Ignored in a browser. |
 
 ## Time
 
@@ -1771,6 +1773,7 @@ For a game's graphics settings, the window's monitor, size and frame rate, and a
 | `WorkArea` | `WorkArea() (x, y, width, height int)`: the part of the window's monitor that the system leaves free for windows, without the menu bar and the Dock on macOS or the taskbar on Windows, as `Run` last looked, once a second: its corner, counted from the monitor's, and its size. The whole monitor on Linux, the canvas in a browser, all zeros before `Run` opens the window, under `golib shot` and in tests. It changes when the player moves or hides the Dock or the taskbar, and on macOS when the game leaves fullscreen, which has neither: a game that placed its window by it places it again when it changes. |
 | `SetWindowFrame` | `SetWindowFrame(on bool)`: takes away the title bar and the edges the system draws around the window, or brings them back. Without them the player can't move, resize or close the window with the mouse: the game places it and offers a way to quit or to get the frame back. Fullscreen has no frame either way. Ignored in a browser and under `golib shot`. |
 | `SetWindowOnTop` | `SetWindowOnTop(on bool)`: keeps the window over other programs' windows, also while the player works in them, or lets them cover it again. The game goes on updating there, unless `Config.PauseUnfocused`. On macOS the window also follows the player from one desktop to the next; another program's fullscreen still covers it. Ignored in a browser and under `golib shot`. |
+| `SetMouseAreas` | `SetMouseAreas(areas ...Rectangle)`: the parts of the screen that take the mouse, in screen pixels; over the rest of the window, clicks, the wheel and the pointer go through to the program under it. For a game with `Config.Transparent`: its areas are the panels it draws. Call it whenever they change, every update if that is simpler; with no areas, the whole window takes the mouse, as before the first call. `Input.MousePosition` goes on reporting the pointer while the mouse goes through, so a game sees it come near a panel; presses and the wheel only where an area is. A button that went down over an area keeps the mouse until released. The whole window takes the mouse in fullscreen and while `SetMouseLocked` holds the pointer. Ignored in a browser, under `golib shot`, and on Linux, where the whole window takes the mouse. |
 | `SetFrameRate` | `SetFrameRate(fps int)`: draws that many frames a second at most, from 15 to 360; a game starts at 60. Updates stay at 60 a second of game time: at 30 every frame runs two, above 60 some frames run none and draw the same state again. Each frame waits for the monitor to refresh (V-Sync), so the picture never tears, and a cap above the monitor's refresh rate draws no faster than it. |
 | `FPS` | `FPS() int`: the frames `Run` drew in the last second, for a game to show. 0 under `golib shot`, in tests and in the game's first second. |
 | `OpenURL` | `OpenURL(url string) error`: opens a web page, in the browser, or a mail to write, for a `mailto:` link. Only links that start with `https://`, `http://` or `mailto:`, with no spaces or quotes, open; any other is an error, so a game can't run anything else by mistake. Nothing opens under `golib shot` and in tests. |
@@ -1813,6 +1816,35 @@ func (g *game) Update(input *golib.Input, dt float32) {
 		g.dock(true)
 	}
 	// ...
+}
+```
+
+```go
+// Panels that float over the desktop: a see-through window, a clear screen,
+// and the mouse taken only over what the game draws. examples/floating is
+// the whole game.
+func main() {
+	golib.SetWindowFrame(false)
+	golib.SetWindowOnTop(true)
+	golib.Run(newGame(), golib.Config{Title: "My game", WindowScale: 1, Transparent: true})
+}
+
+func (g *game) Update(input *golib.Input, dt float32) {
+	x, y := input.MousePosition() // reported over the clear parts too
+	g.balloonOpen = g.button.Contains(x, y) || g.balloonOpen && g.balloon.Contains(x, y)
+	areas := []golib.Rectangle{g.strip}
+	if g.balloonOpen {
+		areas = append(areas, g.balloon)
+	}
+	golib.SetMouseAreas(areas...) // the rest of the window lets the mouse through
+}
+
+func (g *game) Draw(screen *golib.Screen) {
+	screen.Clear(golib.Blank) // the desktop shows where nothing is drawn
+	screen.DrawRectangle(g.strip, golib.DarkGray)
+	if g.balloonOpen {
+		screen.DrawRectangle(g.balloon, golib.RayWhite)
+	}
 }
 ```
 

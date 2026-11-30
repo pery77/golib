@@ -25,6 +25,7 @@ type renderer struct {
 	shaders       map[*Shader]bool // shaders compiled while this renderer ran
 	over          []overDraw       // what the last Draw drew at the window's resolution
 	pointer       pointerDraw      // the mouse sprite, which the loop sets before present
+	seeThrough    bool             // present leaves the opacity the game drew, for a see-through window
 }
 
 // overDraw is a frame drawn with DrawOptions.FullResolution, waiting to go
@@ -171,13 +172,19 @@ func (r *renderer) present(picture *device.Target, fit device.Rectangle, time fl
 	} else {
 		device.BeginFrame()
 	}
-	device.Clear(device.Black) // the bars around a screen that doesn't fill the window
+	if r.seeThrough {
+		device.Clear(device.Blank) // the desktop shows around the screen too
+	} else {
+		device.Clear(device.Black) // the bars around a screen that doesn't fill the window
+	}
 	r.drawThrough(last, source, fit, time)
 	r.drawOver(fit)
 	// The screen keeps the opacity see-through drawing leaves in it, which
 	// drawThrough copies; the window must be opaque, or on macOS the desktop
-	// shows through it.
-	device.MakeOpaque(fit)
+	// shows through it. A game with Config.Transparent wants just that.
+	if !r.seeThrough {
+		device.MakeOpaque(fit)
+	}
 	if picture != nil {
 		device.EndTarget()
 	} else {
