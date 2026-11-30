@@ -25,6 +25,7 @@ For AI agents writing game code with GoLib, and for anyone who wants the whole f
 | Play music | `golib.NewMusic` | [Music](#music) |
 | Go fullscreen, add a CRT look | `golib.SetFullscreen`, `golib.NewShader`, `golib.SetPostProcess` | [Window, fullscreen and screen effects](#window-fullscreen-and-screen-effects) |
 | Open the window as the player left it | `golib.WindowSize`, `golib.SetWindowSize`, `golib.SetMonitor` | [Window, fullscreen and screen effects](#window-fullscreen-and-screen-effects) |
+| Keep the game at an edge of the screen, over other programs | `golib.SetWindowFrame`, `golib.SetWindowOnTop`, `golib.SetWindowPosition`, `golib.WorkArea` | [Window, fullscreen and screen effects](#window-fullscreen-and-screen-effects) |
 | Remember high scores, settings and progress | `golib.SaveData`, `golib.LoadData` | [Saving data](#saving-data) |
 | Start in the player's language | `golib.ChooseLanguage`, `golib.SystemLanguages` | [The player's language](#the-players-language) |
 | Show which build the player has | `golib.GameVersion` | [The game's version](#the-games-version) |
@@ -1752,7 +1753,7 @@ if input.KeyPressed(golib.KeyF11) || altEnter {
 }
 ```
 
-For a game's graphics settings, the window's monitor, size and frame rate, and a link to open, such as a contact in an About screen. Like `SetFullscreen`, what a game asks for is applied at the start of the next frame. `SetMonitor` and `SetWindowSize` called before `Run` apply from the first frame, so a game that kept the player's window opens it as they left it (see `WindowSize`).
+For a game's graphics settings, the window's monitor, size and frame rate, and a link to open, such as a contact in an About screen. Like `SetFullscreen`, what a game asks for is applied at the start of the next frame. `SetMonitor`, `SetWindowSize`, `SetWindowPosition`, `SetWindowFrame` and `SetWindowOnTop` called before `Run` apply from the first frame, so a game that kept the player's window opens it as they left it (see `WindowSize`).
 
 | Name | What it does |
 | --- | --- |
@@ -1766,6 +1767,10 @@ For a game's graphics settings, the window's monitor, size and frame rate, and a
 | `SetMonitor` | `SetMonitor(i int)`: moves the window to monitor `i`: in a window, centered on it at its size; in fullscreen, covering it. On macOS, a game in fullscreen leaves it, moves, and enters it again. An index no monitor has is ignored, and so is the call in a browser. |
 | `SetWindowSize` | `SetWindowSize(width, height int)`: makes the window's drawing area that many pixels, centered on its monitor and no larger than it; in fullscreen, the size it comes back to. The screen keeps its size, and `Run` scales it to fit, unless `Config.WindowScale` makes it this size divided by the scale (the way to offer resolutions) or `Config.FillWindow` gives it the window's shape. The system may make the window smaller, to fit it between its menu bar, taskbar or Dock and the title bar (a 1440-high window on a 2560 by 1440 Mac gets 1296), and with `PixelArt` on a screen of fixed size the screen then drops a whole size, with black borders: offer sizes up to about four fifths of the monitor, as `Run`'s first window is. Ignored in a browser, where the canvas follows the page. |
 | `WindowSize` | `WindowSize() (width, height int)`: the window's drawing area, in the units `SetWindowSize` takes, as `Run` saw it at the start of the last frame. In fullscreen, the size the window had before, which it comes back to; a minimized window keeps the size it had. 0, 0 before `Run` opens the window and under `golib shot`; it keeps its last value after `Run` returns, for a game to save the window when it closes. The canvas's size in a browser. |
+| `SetWindowPosition` | `SetWindowPosition(x, y int)`: puts the window's top-left corner x, y pixels from the top-left corner of its monitor, in the units `SetWindowSize` takes. `SetWindowSize` centers the window, so a game that wants a size and a place asks for both, in any order: the size comes first. In fullscreen it waits until the game leaves it. Ignored in a browser and under `golib shot`. |
+| `WorkArea` | `WorkArea() (x, y, width, height int)`: the part of the window's monitor that the system leaves free for windows, without the menu bar and the Dock on macOS or the taskbar on Windows, as `Run` last looked, once a second: its corner, counted from the monitor's, and its size. The whole monitor on Linux, the canvas in a browser, all zeros before `Run` opens the window, under `golib shot` and in tests. It changes when the player moves or hides the Dock or the taskbar, and on macOS when the game leaves fullscreen, which has neither: a game that placed its window by it places it again when it changes. |
+| `SetWindowFrame` | `SetWindowFrame(on bool)`: takes away the title bar and the edges the system draws around the window, or brings them back. Without them the player can't move, resize or close the window with the mouse: the game places it and offers a way to quit or to get the frame back. Fullscreen has no frame either way. Ignored in a browser and under `golib shot`. |
+| `SetWindowOnTop` | `SetWindowOnTop(on bool)`: keeps the window over other programs' windows, also while the player works in them, or lets them cover it again. The game goes on updating there, unless `Config.PauseUnfocused`. On macOS the window also follows the player from one desktop to the next; another program's fullscreen still covers it. Ignored in a browser and under `golib shot`. |
 | `SetFrameRate` | `SetFrameRate(fps int)`: draws that many frames a second at most, from 15 to 360; a game starts at 60. Updates stay at 60 a second of game time: at 30 every frame runs two, above 60 some frames run none and draw the same state again. Each frame waits for the monitor to refresh (V-Sync), so the picture never tears, and a cap above the monitor's refresh rate draws no faster than it. |
 | `FPS` | `FPS() int`: the frames `Run` drew in the last second, for a game to show. 0 under `golib shot`, in tests and in the game's first second. |
 | `OpenURL` | `OpenURL(url string) error`: opens a web page, in the browser, or a mail to write, for a `mailto:` link. Only links that start with `https://`, `http://` or `mailto:`, with no spaces or quotes, open; any other is an error, so a game can't run anything else by mistake. Nothing opens under `golib shot` and in tests. |
@@ -1776,6 +1781,39 @@ For a game's graphics settings, the window's monitor, size and frame rate, and a
 golib.SetMonitor((golib.CurrentMonitor() + 1) % max(1, len(golib.Monitors())))
 golib.SetWindowSize(1280, 720)
 golib.SetFrameRate(30)
+```
+
+```go
+// A game that sits along the bottom of the screen while the player uses
+// other programs, as an idle game does: no frame, over their windows, as
+// wide as the screen and above the taskbar or the Dock. With
+// Config.WindowScale or Config.FillWindow the screen takes that shape.
+type game struct {
+	docked bool
+	area   [4]int // the WorkArea the window was placed in
+}
+
+func (g *game) dock(on bool) {
+	g.docked = on
+	golib.SetWindowFrame(!on)
+	golib.SetWindowOnTop(on)
+	if !on {
+		golib.SetWindowSize(1280, 720)
+		return
+	}
+	x, y, width, height := golib.WorkArea()
+	g.area = [4]int{x, y, width, height}
+	golib.SetWindowSize(width, 120)
+	golib.SetWindowPosition(x, y+height-120)
+}
+
+func (g *game) Update(input *golib.Input, dt float32) {
+	// The free part of the monitor changes: place the window again.
+	if x, y, width, height := golib.WorkArea(); g.docked && g.area != [4]int{x, y, width, height} {
+		g.dock(true)
+	}
+	// ...
+}
 ```
 
 ```go

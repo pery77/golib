@@ -34,3 +34,12 @@ func DisplayScale() float32 {
 func FullscreenLost() bool {
 	return false
 }
+
+// InSystemFullscreen is always false here: see HasSystemFullscreen.
+func InSystemFullscreen() bool {
+	return false
+}
+
+// joinEveryDesktop is nothing here: Windows and Linux leave a window on the
+// desktop it is on.
+func joinEveryDesktop(on bool) {}
