@@ -20,7 +20,7 @@ const (
 
 // shot runs a debug build of a game in a hidden window and saves screenshots
 // of chosen frames (see docs/tooling.md#screenshots). Its options are frame
-// numbers, --input, --save, --scale, --web, --tags and a game name, in any
+// numbers, --input, --save, --scale, --sheet, --web, --tags and a game name, in any
 // order.
 func (c *cli) shot(options []string) int {
 	options, exitCode := c.takeTags("shot", options)
@@ -31,7 +31,7 @@ func (c *cli) shot(options []string) int {
 	var frames []int
 	input, save := "", ""
 	scale := 1
-	web := false
+	web, sheet := false, false
 	for i := 0; i < len(options); i++ {
 		option := options[i]
 		value := ""
@@ -40,6 +40,9 @@ func (c *cli) shot(options []string) int {
 			return c.usage("shot got an empty argument")
 		case option == "--web":
 			web = true
+			continue
+		case option == "--sheet":
+			sheet = true
 			continue
 		case option == "--input", option == "--save", option == "--scale":
 			if i+1 >= len(options) {
@@ -104,7 +107,7 @@ func (c *cli) shot(options []string) int {
 	}
 	c.reportTags()
 	if web {
-		return c.shotWeb(game, frames, input, scale)
+		return c.shotWeb(game, frames, input, scale, sheet)
 	}
 	exe := c.buildGame(game)
 	if exe == "" {
@@ -164,6 +167,9 @@ func (c *cli) shot(options []string) int {
 		} else {
 			c.check("fail", fmt.Sprintf("frame %d: no screenshot was saved", frame))
 		}
+	}
+	if sheet {
+		c.contactSheets(shots, fmt.Sprintf("build/%s/shots", game), frames)
 	}
 	return c.summary("shot")
 }

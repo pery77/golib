@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"debug/pe"
+	"image"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1008,5 +1010,58 @@ func TestGameVersionInEveryBuild(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestShotSheet checks shot --sheet, which joins the screenshots into contact
+// sheets of twelve, shrunk and labeled.
+func TestShotSheet(t *testing.T) {
+	tp := newTestProject(t, "windows", "rocks")
+	frames := []string{"rocks", "--sheet"}
+	for frame := 1; frame <= 14; frame++ {
+		frames = append(frames, strconv.Itoa(frame))
+	}
+	if code := tp.c.shot(frames); code != 0 {
+		t.Fatalf("exit code %d, output:\n%s%s", code, tp.stdout.String(), tp.stderr.String())
+	}
+	for _, want := range []string{
+		"[ok]   sheet of frames 1 to 12: build/rocks/shots/sheet-1.png\n",
+		"[ok]   sheet of frames 13 to 14: build/rocks/shots/sheet-2.png\n",
+	} {
+		if !strings.Contains(tp.stdout.String(), want) {
+			t.Errorf("output:\n%s\nwant a line:\n%s", tp.stdout.String(), want)
+		}
+	}
+	// The game's pictures are 1280 by 720: a cell is 640 by 360, with 4 between.
+	sheet, err := loadPNG(tp.c.path("build", "rocks", "shots", "sheet-1.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size := sheet.Bounds().Size(); size != image.Pt(3*640+2*4, 4*360+3*4) {
+		t.Errorf("sheet-1.png is %v, want 3 cells by 4", size)
+	}
+	// The label's box is black, the picture under it the game's color.
+	if r, g, b, _ := sheet.At(0, 0).RGBA(); r != 0 || g != 0 || b != 0 {
+		t.Errorf("the label's corner is %d, %d, %d, want black", r>>8, g>>8, b>>8)
+	}
+	if r, g, b, _ := sheet.At(600, 300).RGBA(); r>>8 != 200 || g>>8 != 100 || b>>8 != 50 {
+		t.Errorf("a cell's pixel is %d, %d, %d, want the screenshot's 200, 100, 50", r>>8, g>>8, b>>8)
+	}
+	sheet, err = loadPNG(tp.c.path("build", "rocks", "shots", "sheet-2.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size := sheet.Bounds().Size(); size != image.Pt(2*640+4, 360) {
+		t.Errorf("sheet-2.png is %v, want 2 cells in a row", size)
+	}
+
+	// With no screenshot to join, it says so.
+	tp = newTestProject(t, "windows", "rocks")
+	tp.shotsTaken = 0
+	if code := tp.c.shot([]string{"--sheet"}); code != 1 {
+		t.Errorf("no screenshots: exit code %d, want 1", code)
+	}
+	if want := "[fail] sheet: there are no screenshots to put on one\n"; !strings.Contains(tp.stdout.String(), want) {
+		t.Errorf("no screenshots, output:\n%s\nwant a line:\n%s", tp.stdout.String(), want)
 	}
 }
