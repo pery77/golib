@@ -56,3 +56,37 @@ func TestMoveSelection(t *testing.T) {
 		}
 	}
 }
+
+// The title's Play button starts the level, Escape pauses it and, from the
+// pause, Q goes back to the title: the scenes, played with golib.Playthrough
+// as a player would, keys and all.
+func TestScenesPlayedThrough(t *testing.T) {
+	play := golib.NewPlaythrough(newTitleScene())
+	if err := play.Play("Enter@1"); err != nil {
+		t.Fatal(err)
+	}
+	play.Run(2)
+	level, ok := play.Scene().(*playScene)
+	if !ok {
+		t.Fatalf("Enter on the title: the scene is %T, want the level", play.Scene())
+	}
+	x := level.world.player.x
+	play.Play("Right@1-60")
+	play.Run(60)
+	if level.world.player.x <= x {
+		t.Errorf("a second of Right moved the player from %v to %v", x, level.world.player.x)
+	}
+	play.Play("Escape@1")
+	play.Run(2)
+	if _, ok := play.Scene().(*pauseScene); !ok {
+		t.Fatalf("Escape in the level: the scene is %T, want the pause", play.Scene())
+	}
+	play.Play("Q@1")
+	play.Run(2)
+	if _, ok := play.Scene().(*titleScene); !ok {
+		t.Errorf("Q in the pause: the scene is %T, want the title", play.Scene())
+	}
+	if state := shotState(play.Scene()).(map[string]any); state["scene"] != "title" {
+		t.Errorf("the title's state is %v", state)
+	}
+}

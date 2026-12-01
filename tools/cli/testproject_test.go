@@ -39,6 +39,7 @@ type testProject struct {
 	gameHangs  bool // games run until they are stopped
 	gameFails  bool // games don't start
 	shotsTaken int  // how many of the requested screenshots games save; -1 for all
+	shotState  bool // games save their state beside each screenshot, as golib.SetShotState makes them
 
 	signed    []string // the macOS apps signed, by path
 	signError error    // what signing an app returns
@@ -215,7 +216,11 @@ func (tp *testProject) fakeGame(t *testing.T, run gameRun) (int, bool, error) {
 			if tp.shotsTaken >= 0 && i >= tp.shotsTaken {
 				break
 			}
-			writeFile(t, filepath.Join(shots, "frame-"+strings.Repeat("0", 6-len(frame))+frame+".png"), shotPicture())
+			name := "frame-" + strings.Repeat("0", 6-len(frame)) + frame
+			writeFile(t, filepath.Join(shots, name+".png"), shotPicture())
+			if tp.shotState {
+				writeFile(t, filepath.Join(shots, name+".json"), `{"score": 1}`)
+			}
 		}
 	}
 	return tp.gameCode, false, nil

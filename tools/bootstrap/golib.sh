@@ -66,6 +66,7 @@ Commands:
                           finger on the touch screen, for a game's on-screen controls.
                           --save <file.json> starts the game with that data saved, such as a
                           finished level; --scale <1-8> enlarges the pictures (see docs/tooling.md)
+                          --crop x,y,w,h also saves that part of each, enlarged, to read it;
                           --sheet also joins them, shrunk, into sheet.png, to look over
                           many frames in one picture
                           --web takes the same shots of the web build, in a browser with no

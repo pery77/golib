@@ -211,7 +211,7 @@ To move GoLib to a newer SDK:
 
 ## Screenshots
 
-`golib shot [game] [frame...] [--input "<script>"] [--save <file>] [--scale <n>] [--sheet]` builds a game and runs it with these environment variables set:
+`golib shot [game] [frame...] [--input "<script>"] [--save <file>] [--scale <n>] [--crop x,y,w,h] [--sheet]` builds a game and runs it with these environment variables set:
 
 | Variable | Value |
 | --- | --- |
@@ -235,6 +235,10 @@ The CLI stops a game that is still running after 120 seconds. It then prints an 
 The framework puts those values in memory before `main` runs, so a scene built in a package variable already finds them through `golib.LoadData`. The game still writes nothing to disk, and `golib.SaveData` replaces the seeded values in memory as usual. The path is relative to where you run `golib`, the project root, and names are the same lowercase letters, digits, `-` and `_` that `SaveData` takes. A file that isn't there, isn't a JSON object, or holds a name `SaveData` wouldn't take, stops the command. Write one by hand, or copy `build/<game>/save/<name>.json` from a debug build after playing to the state you want to see.
 
 `--scale <n>`, from 1 to 8, enlarges every picture by whole numbers with nearest-neighbour sampling, the way the window enlarges pixel art, so a 320 by 180 game with `--scale 3` saves 960 by 540 pictures of exactly the pixels the game drew. Use it when a pixel art game is too small to judge: the game still runs at the screen's size, so the shots show the same thing, only bigger. A game with `Config.PixelArt` draws each enlarged picture at its size, as a window that size would: its pixels enlarged whole all the same, and what it draws at the window's resolution, frames with `DrawOptions.FullResolution` and text with `TextOptions.FullResolution`, as sharp as there; other games' pictures are enlarged after they are drawn.
+
+A game that calls `golib.SetShotState` also gets its state beside each picture, `frame-NNNNNN.json`, whatever its function returns after that update, and the frame's `[ok]` line says so: the score, the level or which window is open, read instead of guessed from pixels (see "The game's state beside its screenshots" in [framework/README.md](../framework/README.md)). Web shots write no state.
+
+`--crop x,y,width,height` also saves, beside each picture, `frame-NNNNNN-crop.png`: that part of the screen, in the screen's pixels whatever `--scale` says, enlarged by a whole number, up to 4 and to about 960 pixels wide, with nearest-neighbour sampling, so small text and pixel art can be read and every pixel is the game's. A part outside the picture is a `[fail]` line. The CLI makes it from the saved files, so it works with `--web` too.
 
 `--sheet` also joins the screenshots into a contact sheet, `sheet.png` in the same folder: each one shrunk to at most 640 pixels wide, averaged so that text stays readable, with its frame number in yellow in its top-left corner, three to a row and twelve to a file (`sheet-1.png`, `sheet-2.png` and so on when there are more). It is for looking over many frames at once, a whole run or every screen of a game, in one picture instead of twelve; open a frame's own file for its details. The CLI makes it, in `tools/cli/sheet.go`, from the files the game saved, so it works with `--web` too.
 

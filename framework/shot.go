@@ -489,6 +489,11 @@ func runShots(game Game, config Config, plan *shotPlan) error {
 			if err := savePicture(picture, filepath.Join(plan.dir, shotFileName(frame)), saveScale, render.seeThrough); err != nil {
 				return err
 			}
+			if device.WritesFiles {
+				if err := saveShotState(plan.dir, frame, scene); err != nil {
+					return err
+				}
+			}
 			next++
 		}
 		// An empty drawing pass lets the backend handle window events, as

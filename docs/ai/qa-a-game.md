@@ -44,6 +44,7 @@ Then a test plan: for each risk and each part of the lists above, which of the s
 
 - `golib test <game>`, and with each of the game's build tags, `--tags <tag>`. Failures here are findings already.
 - `golib shot <game>` with no input: the game starts and draws. Then each build tag.
+- If the game doesn't call `golib.SetShotState`, say so in the plan: every shot would come with its state as JSON, and the user may want it added (it is a few lines in `main`, see `examples/platformer/state.go`). Don't add it yourself unless the user agrees: QA doesn't change the game. Until then, read the state from tests.
 - Read the game's own debug and test helpers: a debug build, an autopilot, a playtest bot, a tour of its screens, a `--save` format, a way to skip an intro. They are the fastest way into the game; the design file usually names them. A bot the game already has plays its rules better than one you write in an hour.
 
 ## 3. Check the data against itself
@@ -70,7 +71,7 @@ Shots can't tell that level 12 can't be finished or that the game stalls after a
 
 Put these tests in the game's folder, in files named `qa_<topic>_test.go`, each with a build tag of its own, `qa_<topic>` (`//go:build qa_progress`), so the game's normal tests don't run them and one file that doesn't compile doesn't stop the others: `golib test <game> --tags qa_progress --run <Name>`. A test that proves a bug fails while the bug is there. They are untracked files in the game's repository: never commit them. List them in the report; the author keeps the ones worth keeping.
 
-The whole game can often be driven the same way: make the game's scene and call its `Update` with the input you want, update after update, to press Esc in every state or play thousands of random steps. GoLib has no exported way to make an `Input` in a test yet, so say in the report how your test made one.
+**Play the whole game in a test** with `golib.NewPlaythrough` ("Playing a game in a test" in [framework/README.md](../../framework/README.md#playing-a-game-in-a-test)): it runs the game's scenes update by update, with no window, with input in `golib shot`'s script form counted from the next update, so a test presses Enter, looks at the state, then decides what to press next. It is how to check the flow between screens with each device: press Esc, P, Start and Back in every state; open one window over another; click outside everything; and play thousands of updates of random input from seeds you write down, checking the game's invariants after every `Run`. What a test proves here, a `golib shot` with the same script shows in pictures.
 
 Tests save in memory (see [framework/README.md](../../framework/README.md#testing-a-game)): a saved file that isn't JSON, or that is cut short, can't be tried in one. Read that code instead, and list it for the user to try by hand.
 
@@ -80,6 +81,8 @@ If the rules can't be called without a window, because they are mixed with drawi
 
 `golib shot` is how you see the game (see [docs/tooling.md](../tooling.md#screenshots)). The same command gives the same pictures, so you play by extending a script: take a shot, look, add input after the last update, take it again.
 
+- **Read the state beside each picture** when the game calls `golib.SetShotState`: `frame-NNNNNN.json` says the scene, the score, what is open. Compare it with the picture: a header that says one thing and a state that says another is a finding.
+- **Read small text** with `--crop x,y,w,h`, in the screen's pixels: `frame-NNNNNN-crop.png` is that part of each frame enlarged, so a cut word or a missing letter shows. A picture shrunk to fit your view hides them.
 - **Look at many frames at once** with `--sheet`: twelve frames of a run in one picture, `build/<game>/shots/sheet.png`, each with its number. Ask for a frame every second or so of a script to see where it went, then open the single frames that matter at full size. A sheet is for layout and flow; read small text in the frame's own file.
 - **Cover the list of screens** from step 1: one picture of each, reached as a player reaches it. Tick them off in `plan.md`. Reach far states with `--save` instead of long scripts: write the save by hand, or let a test from step 4 print one.
 - **Try each mechanic** as the design states it: do the thing, and take the frames before and after. Then try it at its edges: at the wall, with nothing left, twice at once, at the moment something else happens.
@@ -95,7 +98,7 @@ Read the command's output as well as the pictures: a `[fail]` line for a missing
 ## 6. Stress it
 
 - **Long runs**: the bot from step 4 for hours of game time; a shot at a late frame of a script that does nothing, and one that holds a key.
-- **Random input**: a script of random keys, clicks and pauses from a seed you write down, a few thousand updates long, several seeds. A crash or a frozen picture is a finding, with the script as its proof; cut the script down to the part that matters.
+- **Random input**: a script of random keys, clicks, gamepad buttons and pauses from a seed you write down, a few thousand updates long, several seeds, played with `golib.NewPlaythrough` in a test, which is thousands of times faster than shots. A panic, an error from `Run` or a broken invariant is a finding, with the seed and the script as its proof; cut the script down to the part that matters, and take a shot of it.
 - **Saves at the edges**: empty, everything at its top, numbers at their largest, each window's state saved open if the game saves that.
 - **Numbers at the top**: a counter past what its text has room for, a currency past what its type holds.
 
@@ -151,4 +154,4 @@ End with a summary to the user in their language: the blockers and majors in a l
 
 ## When GoLib is what's missing
 
-If the QA keeps needing something `golib` doesn't do, such as reading the game's state beside a shot or playing step by step, that is a change to GoLib, not something to work around in the game: say so to the user, and see [contributing.md](../contributing.md).
+If the QA keeps needing something `golib` doesn't do, that is a change to GoLib, not something to work around in the game: say so to the user, and see [contributing.md](../contributing.md).

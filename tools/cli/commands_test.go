@@ -1065,3 +1065,39 @@ func TestShotSheet(t *testing.T) {
 		t.Errorf("no screenshots, output:\n%s\nwant a line:\n%s", tp.stdout.String(), want)
 	}
 }
+
+// TestShotCrop checks shot --crop, which saves the same part of each
+// screenshot enlarged, and the line that says a frame has the game's state.
+func TestShotCrop(t *testing.T) {
+	tp := newTestProject(t, "windows", "rocks")
+	tp.shotState = true
+	if code := tp.c.shot([]string{"rocks", "--crop", "100,50,240,100", "--scale=2"}); code != 0 {
+		t.Fatalf("exit code %d, output:\n%s%s", code, tp.stdout.String(), tp.stderr.String())
+	}
+	// The pictures are 1280 by 720 whatever --scale says, in this fake game: the
+	// part is 480 by 200 of them at scale 2, enlarged twice to about 960 wide.
+	if want := "[ok]   frame 60: build/rocks/shots/frame-000060.png, with the game's state in frame-000060.json\n"; !strings.Contains(tp.stdout.String(), want) {
+		t.Errorf("output:\n%s\nwant a line:\n%s", tp.stdout.String(), want)
+	}
+	if want := "[ok]   crop of frame 60, enlarged 2 times: build/rocks/shots/frame-000060-crop.png\n"; !strings.Contains(tp.stdout.String(), want) {
+		t.Errorf("output:\n%s\nwant a line:\n%s", tp.stdout.String(), want)
+	}
+	crop, err := loadPNG(tp.c.path("build", "rocks", "shots", "frame-000060-crop.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size := crop.Bounds().Size(); size != image.Pt(960, 400) {
+		t.Errorf("the crop is %v, want 960x400", size)
+	}
+
+	for _, bad := range []string{"1,2,3", "a,b,c,d", "0,0,0,10", "-1,0,10,10"} {
+		tp := newTestProject(t, "windows", "rocks")
+		if code := tp.c.shot([]string{"rocks", "--crop", bad}); code != 2 {
+			t.Errorf("--crop %s: exit code %d, want 2", bad, code)
+		}
+	}
+	tp = newTestProject(t, "windows", "rocks")
+	if code := tp.c.shot([]string{"rocks", "--crop", "2000,0,10,10"}); code != 1 {
+		t.Errorf("a crop outside the picture: exit code %d, want 1", code)
+	}
+}

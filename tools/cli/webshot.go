@@ -32,7 +32,7 @@ const shotWebTimeout = 120 * time.Second
 // machine, opens it in a browser with no window, and saves the pictures the
 // page posts back into build/<game>/shots-web/. A page cannot write files, so
 // this is how a web build is checked the way a desktop one is.
-func (c *cli) shotWeb(game string, frames []int, input string, scale int, sheet bool) int {
+func (c *cli) shotWeb(game string, frames []int, input string, scale int, after shotAfter) int {
 	browser, err := findBrowser()
 	if err != nil {
 		c.check("fail", err.Error())
@@ -90,9 +90,7 @@ func (c *cli) shotWeb(game string, frames []int, input string, scale int, sheet 
 			c.check("fail", fmt.Sprintf("frame %d: no screenshot came back", frame))
 		}
 	}
-	if sheet {
-		c.contactSheets(shots, fmt.Sprintf("build/%s/shots-web", game), frames)
-	}
+	c.afterShots(shots, fmt.Sprintf("build/%s/shots-web", game), frames, scale, after)
 	return c.summary("shot")
 }
 

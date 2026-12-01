@@ -2180,6 +2180,43 @@ func TestJumpOnlyFromTheGround(t *testing.T) {
 - In 3D, `Vector3`, `Rotation`, `Transform`, `Camera3D` (`ToScreen`, `Ray`, `Orbit`, `Look`, `Follow`, `AvoidWalls`, `Direction`, `Update`), a model's `Err`, `Bounds`, `Markers`, `Animations`, `AnimationLength` and `Bones`, an `Animator` (`Play`, `Update`, `Playing`, `Time`, `Bone`, `Moved`), and a `PhysicsWorld` with its `CharacterController`s, `NavMesh` and rigid bodies (with the native library `golib setup` downloads, which `golib test` finds) work in tests: check which way a key moves a character on the screen, that a level's markers are where they should be, as `examples/hopper/level_test.go` does, that a jump plays the jump, that a wall stops the player, and that every key can be reached, as `examples/crypt`'s tests do.
 - `Run` and `Screen` need a window: check drawing with `golib shot` instead.
 
+### Playing a game in a test
+
+When the rules live in the scenes, or a test must check what keys, clicks and windows do, play the game with `NewPlaythrough`: it runs `Update` update by update, with no window, with input written as `golib shot --input` takes it (see [docs/tooling.md](../docs/tooling.md#screenshots)), as `examples/platformer/scenes_test.go` does:
+
+```go
+play := golib.NewPlaythrough(newTitleScene())
+play.Play("Enter@1")          // @1 is the next update to run
+play.Run(2)
+level := play.Scene().(*playScene)
+play.Play("Right@1-60 Space@30")
+play.Run(60)                  // a second
+if level.world.player.x <= startX {
+	t.Error("Right didn't move the player")
+}
+```
+
+| Name | What it does |
+| --- | --- |
+| `NewPlaythrough` | `NewPlaythrough(game Game) *Playthrough`: starts playing `game`, which takes its first update at the next `Run`. `PlayingWithGamepad` and `PlayingWithTouch` start false, and `Now` reads 1/60 of a second later for every update, as under `golib shot`. |
+| `Playthrough` | A game played in a test. It changes GoLib's state for the whole test program: tests that use one don't run in parallel. |
+| `Playthrough.Play` | `Play(script string) error`: adds input, such as `"Enter@1 Right@10-70 Mouse@80:640,360 MouseLeft@81 GamepadA@90 Touch@95:200,600 Type@99:Ana"`, whose update numbers count from the next update to run, so a test looks at the game and then decides what to press. What an earlier script holds down stays down. A mistake in the script is an error, and nothing is added. |
+| `Playthrough.Run` | `Run(updates int) error`: runs that many updates, each with dt 1/60 and the script's input, fewer when the game calls `Quit`. `SwitchScene` moves it to the next scene. Returns the first error GoLib reports, such as `SwitchScene(nil)`. |
+| `Playthrough.Scene` | `Scene() Game`: the scene it is in, to type-assert and read its state. |
+| `Playthrough.Updates` | `Updates() int`: how many updates have run. |
+| `Playthrough.Quit` | `Quit() bool`: whether the game called `Quit`; `Run` runs nothing after it. |
+| `Playthrough.LastInput` | `LastInput() *Input`: the input the last update got, to check a script. |
+
+`PlayingWithGamepad` and `PlayingWithTouch` follow the script as they follow a player: true from the update a gamepad, or a finger, is used, until a key or the mouse is. Random numbers go on from where they are: call `SetRandomSeed` first. `Draw` doesn't run.
+
+### The game's state beside its screenshots
+
+`SetShotState` makes `golib shot` write, beside each picture, `frame-000060.json`: what the game says its state is after that update. A test, the user or an agent reads the score, the level and which window is open from it instead of guessing them from pixels. `examples/platformer/state.go` is an example.
+
+| Name | What it does |
+| --- | --- |
+| `SetShotState` | `SetShotState(state func(scene Game) any)`: call it before `Run`. `state` gets the scene the game is in and returns a value for `encoding/json`: a map, or a struct with exported fields, since unexported ones are left out. It runs only for the frames `golib shot` saves, never when the game is played. A value JSON can't hold, such as a function, stops the shot with an error that names the frame. `nil` stops it. `golib shot --web` writes no state. |
+
 ## Using raylib directly
 
 Where GoLib has nothing yet, a game may call raylib itself, and tell the user, because that code should move to GoLib when the feature lands:

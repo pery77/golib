@@ -15,7 +15,7 @@ import (
 // Under golib shot, which runs updates as fast as it can, Now returns instead
 // the time the program started plus 1/60 of a second for every update run so
 // far, so such a world moves in screenshots as it does when played, and the
-// screenshots repeat. Timing that can follow the updates should add up dt
+// screenshots repeat. A Playthrough moves it the same way in a test. Timing that can follow the updates should add up dt
 // instead (see "Time" in the package documentation).
 func Now() time.Time {
 	if shotClock.on.Load() {
@@ -43,6 +43,12 @@ func startShotClock(getenv func(string) string) {
 	if getenv(shotDirEnv) == "" {
 		return
 	}
+	runShotClock()
+}
+
+// runShotClock starts Now's clock at the time it is called, with no updates
+// run: golib shot's, and a Playthrough's.
+func runShotClock() {
 	shotClock.start = time.Now()
 	shotClock.updates.Store(0)
 	shotClock.on.Store(true)

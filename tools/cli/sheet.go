@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 // A contact sheet's layout: shot --sheet puts the screenshots side by side,
@@ -151,4 +152,77 @@ func savePNG(path string, picture image.Image) error {
 		return err
 	}
 	return file.Close()
+}
+
+// shotAfter is what shot makes from the screenshots once they are saved: a
+// contact sheet, and the same part of each enlarged.
+type shotAfter struct {
+	sheet bool
+	crop  image.Rectangle // in the screen's pixels; empty for none
+}
+
+// afterShots makes what after asks for from the screenshots of frames in
+// folder, which were saved scale times the screen's size.
+func (c *cli) afterShots(folder, shownFolder string, frames []int, scale int, after shotAfter) {
+	if !after.crop.Empty() {
+		a := after.crop
+		c.crops(folder, shownFolder, frames, image.Rect(a.Min.X*scale, a.Min.Y*scale, a.Max.X*scale, a.Max.Y*scale))
+	}
+	if after.sheet {
+		c.contactSheets(folder, shownFolder, frames)
+	}
+}
+
+// parseCrop reads --crop's x,y,width,height.
+func parseCrop(text string) (image.Rectangle, bool) {
+	fields := strings.Split(text, ",")
+	if len(fields) != 4 {
+		return image.Rectangle{}, false
+	}
+	var n [4]int
+	for i, field := range fields {
+		v, err := strconv.Atoi(strings.TrimSpace(field))
+		if err != nil || v < 0 || (i >= 2 && v == 0) {
+			return image.Rectangle{}, false
+		}
+		n[i] = v
+	}
+	return image.Rect(n[0], n[1], n[0]+n[2], n[1]+n[3]), true
+}
+
+// cropWidth is about how wide shot --crop makes its pictures: a small part is
+// enlarged by whole numbers, up to cropMaxZoom, so its text can be read.
+const (
+	cropWidth   = 960
+	cropMaxZoom = 4
+)
+
+// crops saves, beside each screenshot of frames, frame-NNNNNN-crop.png: the
+// part area of it, in the picture's pixels, enlarged by a whole number with
+// nearest-neighbour sampling, so it shows exactly the pixels the game drew.
+func (c *cli) crops(folder, shownFolder string, frames []int, area image.Rectangle) {
+	zoom := max(1, min(cropMaxZoom, cropWidth/area.Dx()))
+	for _, frame := range frames {
+		picture, err := loadPNG(filepath.Join(folder, fmt.Sprintf("frame-%06d.png", frame)))
+		if err != nil {
+			continue // shot has already said this frame is missing
+		}
+		part := area.Intersect(picture.Bounds())
+		if part.Empty() {
+			c.check("fail", fmt.Sprintf("crop: %d,%d,%d,%d is outside frame %d's picture, %dx%d", area.Min.X, area.Min.Y, area.Dx(), area.Dy(), frame, picture.Bounds().Dx(), picture.Bounds().Dy()))
+			continue
+		}
+		out := image.NewRGBA(image.Rect(0, 0, part.Dx()*zoom, part.Dy()*zoom))
+		for y := range out.Bounds().Dy() {
+			for x := range out.Bounds().Dx() {
+				out.Set(x, y, picture.At(part.Min.X+x/zoom, part.Min.Y+y/zoom))
+			}
+		}
+		name := fmt.Sprintf("frame-%06d-crop.png", frame)
+		if err := savePNG(filepath.Join(folder, name), out); err != nil {
+			c.check("fail", fmt.Sprintf("crop: cannot write %s/%s: %v", shownFolder, name, err))
+			continue
+		}
+		c.check("ok", fmt.Sprintf("crop of frame %d, enlarged %d times: %s/%s", frame, zoom, shownFolder, name))
+	}
 }

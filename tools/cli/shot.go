@@ -20,7 +20,7 @@ const (
 
 // shot runs a debug build of a game in a hidden window and saves screenshots
 // of chosen frames (see docs/tooling.md#screenshots). Its options are frame
-// numbers, --input, --save, --scale, --sheet, --web, --tags and a game name, in any
+// numbers, --input, --save, --scale, --crop, --sheet, --web, --tags and a game name, in any
 // order.
 func (c *cli) shot(options []string) int {
 	options, exitCode := c.takeTags("shot", options)
@@ -31,7 +31,8 @@ func (c *cli) shot(options []string) int {
 	var frames []int
 	input, save := "", ""
 	scale := 1
-	web, sheet := false, false
+	web := false
+	after := shotAfter{}
 	for i := 0; i < len(options); i++ {
 		option := options[i]
 		value := ""
@@ -42,15 +43,15 @@ func (c *cli) shot(options []string) int {
 			web = true
 			continue
 		case option == "--sheet":
-			sheet = true
+			after.sheet = true
 			continue
-		case option == "--input", option == "--save", option == "--scale":
+		case option == "--input", option == "--save", option == "--scale", option == "--crop":
 			if i+1 >= len(options) {
 				return c.usage(shotOptionUsage(option))
 			}
 			i++
 			value = options[i]
-		case strings.HasPrefix(option, "--input="), strings.HasPrefix(option, "--save="), strings.HasPrefix(option, "--scale="):
+		case strings.HasPrefix(option, "--input="), strings.HasPrefix(option, "--save="), strings.HasPrefix(option, "--scale="), strings.HasPrefix(option, "--crop="):
 			option, value, _ = strings.Cut(option, "=")
 		case strings.HasPrefix(option, "-"):
 			return c.usage("unknown option for shot: " + option)
@@ -79,6 +80,12 @@ func (c *cli) shot(options []string) int {
 				return c.usage(fmt.Sprintf("shot --scale takes a whole number from 1 to %d, which the screenshots are enlarged by (got: %s)", shotMaxScale, value))
 			}
 			scale = size
+		case "--crop":
+			area, ok := parseCrop(value)
+			if !ok {
+				return c.usage(shotOptionUsage(option))
+			}
+			after.crop = area
 		}
 	}
 	savePath := ""
@@ -107,7 +114,7 @@ func (c *cli) shot(options []string) int {
 	}
 	c.reportTags()
 	if web {
-		return c.shotWeb(game, frames, input, scale, sheet)
+		return c.shotWeb(game, frames, input, scale, after)
 	}
 	exe := c.buildGame(game)
 	if exe == "" {
@@ -163,14 +170,16 @@ func (c *cli) shot(options []string) int {
 	for _, frame := range frames {
 		name := fmt.Sprintf("frame-%06d.png", frame)
 		if isFile(filepath.Join(shots, name)) {
-			c.check("ok", fmt.Sprintf("frame %d: build/%s/shots/%s", frame, game, name))
+			state := ""
+			if json := strings.TrimSuffix(name, ".png") + ".json"; isFile(filepath.Join(shots, json)) {
+				state = ", with the game's state in " + json
+			}
+			c.check("ok", fmt.Sprintf("frame %d: build/%s/shots/%s%s", frame, game, name, state))
 		} else {
 			c.check("fail", fmt.Sprintf("frame %d: no screenshot was saved", frame))
 		}
 	}
-	if sheet {
-		c.contactSheets(shots, fmt.Sprintf("build/%s/shots", game), frames)
-	}
+	c.afterShots(shots, fmt.Sprintf("build/%s/shots", game), frames, scale, after)
 	return c.summary("shot")
 }
 
@@ -181,6 +190,8 @@ func shotOptionUsage(option string) string {
 		return `shot --save needs a JSON file with the data the game starts with, for example: --save shots/level8.json`
 	case "--scale":
 		return fmt.Sprintf("shot --scale needs a whole number from 1 to %d, which the screenshots are enlarged by, for example: --scale 3", shotMaxScale)
+	case "--crop":
+		return "shot --crop needs a part of the screen as x,y,width,height in the screen's pixels, for example: --crop 1400,40,520,400"
 	default:
 		return `shot --input needs input to play, for example: --input "Enter@1 Right@30-90"`
 	}
