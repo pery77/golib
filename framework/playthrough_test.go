@@ -138,3 +138,57 @@ func TestPlaythroughSwitchesAndQuits(t *testing.T) {
 		t.Errorf("a new playthrough: quit %v, updates %d", again.Quit(), again.Updates())
 	}
 }
+
+func TestPlaythroughNamesTheGamepad(t *testing.T) {
+	play := NewPlaythrough(&recorder{})
+	if err := play.Play(`GamepadName@1:DualSense\sWireless\sController GamepadA@3`); err != nil {
+		t.Fatal(err)
+	}
+	play.Run(1)
+	in := play.LastInput()
+	if !in.GamepadConnected(0) || in.GamepadName(0) != "DualSense Wireless Controller" || in.GamepadType(0) != GamepadTypePlayStation {
+		t.Errorf("gamepad 0: connected %v, name %q, type %v", in.GamepadConnected(0), in.GamepadName(0), in.GamepadType(0))
+	}
+	if PlayingWithGamepad() {
+		t.Error("naming the gamepad made the player play with it before a button")
+	}
+	play.Run(2)
+	if !PlayingWithGamepad() {
+		t.Error("A on the named gamepad didn't count as playing with it")
+	}
+}
+
+func TestPlaythroughRunUntil(t *testing.T) {
+	second := &recorder{}
+	play := NewPlaythrough(&recorder{next: second})
+	play.Play("Space@40")
+	got, err := play.RunUntil(func() bool { return play.Scene() == Game(second) }, 100)
+	if err != nil || !got || play.Updates() != 40 {
+		t.Errorf("RunUntil: %v, %v, after %d updates; want true after 40", got, err, play.Updates())
+	}
+	got, _ = play.RunUntil(func() bool { return false }, 25)
+	if got || play.Updates() != 65 {
+		t.Errorf("a condition never true: %v after %d updates; want false after 65", got, play.Updates())
+	}
+}
+
+func TestPlaythroughScript(t *testing.T) {
+	play := NewPlaythrough(&recorder{})
+	play.Play(`Enter@1 Right@3-9 Mouse@4:640.5,360`)
+	play.Run(10)
+	play.Play(`MouseLeft@1 Type@2:LDA\s#1 GamepadLeftStick@3:-1,0.5 Touch@4-6:200,600 MouseWheel@5:-1 GamepadName@1:Joy\\Con GamepadA@7`)
+	want := `Enter@1 Right@3-9 Mouse@4:640.5,360 MouseLeft@11 GamepadName@11:Joy\\Con Type@12:LDA\s#1 GamepadLeftStick@13:-1,0.5 Touch@14-16:200,600 MouseWheel@15:-1 GamepadA@17`
+	if got := play.Script(); got != want {
+		t.Errorf("Script() =\n%s\nwant\n%s", got, want)
+	}
+	// The script plays back the same input, update by update.
+	again, err := parseInputScript(play.Script())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for update := 1; update <= 20; update++ {
+		if a, b := again.at(update), play.script.at(update); a != b {
+			t.Errorf("update %d plays differently from its script", update)
+		}
+	}
+}

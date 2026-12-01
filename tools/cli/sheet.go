@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // A contact sheet's layout: shot --sheet puts the screenshots side by side,
@@ -22,6 +23,9 @@ const (
 	sheetCellWidth = 640
 	sheetGap       = 4
 	sheetDigit     = 3 // how many pixels a pixel of a label's digit takes
+
+	// sheetLabelHeight is the strip under each picture that holds its number.
+	sheetLabelHeight = 7 * sheetDigit
 )
 
 // contactSheets joins the screenshots of frames that are in folder into
@@ -56,12 +60,15 @@ func (c *cli) contactSheets(folder, shownFolder string, frames []int) {
 		page := shots[s*sheetFrames : min(len(shots), (s+1)*sheetFrames)]
 		columns := min(sheetColumns, len(page))
 		rows := (len(page) + columns - 1) / columns
-		sheet := image.NewRGBA(image.Rect(0, 0, columns*(cellWidth+sheetGap)-sheetGap, rows*(cellHeight+sheetGap)-sheetGap))
+		// Each cell is the picture and, under it, a strip with its frame number,
+		// so the number covers nothing the game drew, such as its score.
+		rowHeight := cellHeight + sheetLabelHeight
+		sheet := image.NewRGBA(image.Rect(0, 0, columns*(cellWidth+sheetGap)-sheetGap, rows*(rowHeight+sheetGap)-sheetGap))
 		draw.Draw(sheet, sheet.Bounds(), image.NewUniform(color.RGBA{40, 40, 40, 255}), image.Point{}, draw.Src)
 		for i, shot := range page {
-			x, y := (i%columns)*(cellWidth+sheetGap), (i/columns)*(cellHeight+sheetGap)
+			x, y := (i%columns)*(cellWidth+sheetGap), (i/columns)*(rowHeight+sheetGap)
 			shrinkInto(sheet, image.Rect(x, y, x+cellWidth, y+cellHeight), shot.picture)
-			drawLabel(sheet, x, y, strconv.Itoa(shot.frame))
+			drawLabel(sheet, x, y+cellHeight, cellWidth, strconv.Itoa(shot.frame))
 		}
 		name := "sheet.png"
 		if sheets > 1 {
@@ -113,12 +120,12 @@ var sheetDigits = [10][5]string{
 	{"###", "# #", "###", "  #", "###"},
 }
 
-// drawLabel writes digits in yellow on a black box at the top-left corner of
-// the cell at x, y.
-func drawLabel(sheet *image.RGBA, x, y int, digits string) {
+// drawLabel writes digits in yellow on a black strip width wide at x, y,
+// under a picture.
+func drawLabel(sheet *image.RGBA, x, y, width int, digits string) {
 	const d = sheetDigit
-	box := image.Rect(x, y, x+(len(digits)*4+1)*d, y+7*d)
-	draw.Draw(sheet, box.Intersect(sheet.Bounds()), image.NewUniform(color.RGBA{0, 0, 0, 255}), image.Point{}, draw.Src)
+	strip := image.Rect(x, y, x+width, y+sheetLabelHeight)
+	draw.Draw(sheet, strip.Intersect(sheet.Bounds()), image.NewUniform(color.RGBA{0, 0, 0, 255}), image.Point{}, draw.Src)
 	yellow := image.NewUniform(color.RGBA{255, 230, 0, 255})
 	for i, digit := range digits {
 		for row, line := range sheetDigits[digit-'0'] {
@@ -157,13 +164,19 @@ func savePNG(path string, picture image.Image) error {
 // shotAfter is what shot makes from the screenshots once they are saved: a
 // contact sheet, and the same part of each enlarged.
 type shotAfter struct {
-	sheet bool
+	out     string        // the folder to save in, instead of build/<game>/shots/; "" for that one
+	timeout time.Duration // how long the game may run; 0 for the default
+	sheet   bool
+	compare bool // with the other kind of shots: the web's for the desktop's, and the other way round
 	crop  image.Rectangle // in the screen's pixels; empty for none
 }
 
 // afterShots makes what after asks for from the screenshots of frames in
 // folder, which were saved scale times the screen's size.
-func (c *cli) afterShots(folder, shownFolder string, frames []int, scale int, after shotAfter) {
+func (c *cli) afterShots(folder, shownFolder, other, shownOther string, frames []int, scale int, after shotAfter) {
+	if after.compare {
+		c.compareShots(folder, shownFolder, other, shownOther, frames)
+	}
 	if !after.crop.Empty() {
 		a := after.crop
 		c.crops(folder, shownFolder, frames, image.Rect(a.Min.X*scale, a.Min.Y*scale, a.Max.X*scale, a.Max.Y*scale))
@@ -225,4 +238,32 @@ func (c *cli) crops(folder, shownFolder string, frames []int, area image.Rectang
 		}
 		c.check("ok", fmt.Sprintf("crop of frame %d, enlarged %d times: %s/%s", frame, zoom, shownFolder, name))
 	}
+}
+
+// emptyShots makes folder ready for new screenshots. build/<game>/shots/ is
+// emptied; a folder of --out's only loses what an earlier shot left there,
+// frame-*, sheet*.png, so it can sit among other files.
+func (c *cli) emptyShots(folder string, own bool) error {
+	if !own {
+		if err := os.RemoveAll(folder); err != nil {
+			return err
+		}
+		return os.MkdirAll(folder, 0o755)
+	}
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.Type().IsRegular() && (strings.HasPrefix(name, "frame-") || (strings.HasPrefix(name, "sheet") && strings.HasSuffix(name, ".png"))) {
+			if err := os.Remove(filepath.Join(folder, name)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

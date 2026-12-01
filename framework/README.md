@@ -2202,12 +2202,14 @@ if level.world.player.x <= startX {
 | `Playthrough` | A game played in a test. It changes GoLib's state for the whole test program: tests that use one don't run in parallel. |
 | `Playthrough.Play` | `Play(script string) error`: adds input, such as `"Enter@1 Right@10-70 Mouse@80:640,360 MouseLeft@81 GamepadA@90 Touch@95:200,600 Type@99:Ana"`, whose update numbers count from the next update to run, so a test looks at the game and then decides what to press. What an earlier script holds down stays down. A mistake in the script is an error, and nothing is added. |
 | `Playthrough.Run` | `Run(updates int) error`: runs that many updates, each with dt 1/60 and the script's input, fewer when the game calls `Quit`. `SwitchScene` moves it to the next scene. Returns the first error GoLib reports, such as `SwitchScene(nil)`. |
+| `Playthrough.RunUntil` | `RunUntil(done func() bool, max int) (bool, error)`: runs updates one at a time until `done` reports true after one, at most `max`, and says whether it did: wait for a scene, a grab or a game over without counting updates. |
+| `Playthrough.Script` | `Script() string`: everything played and queued so far as one script, its updates counted from the first, which `golib shot --input` plays the same way: print it when a test finds a bug, and the shot of that run is one command, `--input @file` for a long one. |
 | `Playthrough.Scene` | `Scene() Game`: the scene it is in, to type-assert and read its state. |
 | `Playthrough.Updates` | `Updates() int`: how many updates have run. |
 | `Playthrough.Quit` | `Quit() bool`: whether the game called `Quit`; `Run` runs nothing after it. |
 | `Playthrough.LastInput` | `LastInput() *Input`: the input the last update got, to check a script. |
 
-`PlayingWithGamepad` and `PlayingWithTouch` follow the script as they follow a player: true from the update a gamepad, or a finger, is used, until a key or the mouse is. Random numbers go on from where they are: call `SetRandomSeed` first. `Draw` doesn't run.
+`PlayingWithGamepad` and `PlayingWithTouch` follow the script as they follow a player: true from the update a gamepad, or a finger, is used, until a key or the mouse is. That differs from `golib shot`, where a script with any gamepad or finger in it plays with it from the first frame: a test and a shot of the same script may show different prompts before the first gamepad item. `GamepadName@N:NAME` in a script names the gamepad, for its type's prompts. Random numbers go on from where they are: call `SetRandomSeed` first. `Draw` doesn't run, so what a game changes only in `Draw`, such as a camera moved there, can't be checked in a playthrough: move it in `Update`, or check it with `golib shot`.
 
 ### The game's state beside its screenshots
 

@@ -42,12 +42,12 @@ func (c *cli) shotWeb(game string, frames []int, input string, scale int, after 
 	if folder == "" {
 		return c.summary("shot")
 	}
-	shots := c.path("build", game, "shots-web")
-	if err := os.RemoveAll(shots); err == nil {
-		err = os.MkdirAll(shots, 0o755)
+	shots, shownShots := c.path("build", game, "shots-web"), fmt.Sprintf("build/%s/shots-web", game)
+	if after.out != "" {
+		shots, shownShots = after.out, strings.TrimSuffix(c.shown(after.out), "/")
 	}
-	if err != nil {
-		c.check("fail", fmt.Sprintf("cannot empty build/%s/shots-web/: %v", game, err))
+	if err := c.emptyShots(shots, after.out != ""); err != nil {
+		c.check("fail", fmt.Sprintf("cannot empty %s/: %v", shownShots, err))
 		return c.summary("shot")
 	}
 
@@ -80,25 +80,29 @@ func (c *cli) shotWeb(game string, frames []int, input string, scale int, after 
 		return c.summary("shot")
 	}
 	defer stop()
-	waited := c.waitForShots(game, len(frames), arrived, stopped)
+	timeout := shotWebTimeout
+	if after.timeout > 0 {
+		timeout = after.timeout
+	}
+	waited := c.waitForShots(game, len(frames), arrived, stopped, timeout)
 
 	for _, frame := range frames {
 		name := fmt.Sprintf("frame-%06d.png", frame)
 		if isFile(filepath.Join(shots, name)) {
-			c.check("ok", fmt.Sprintf("frame %d: build/%s/shots-web/%s", frame, game, name))
+			c.check("ok", fmt.Sprintf("frame %d: %s/%s", frame, shownShots, name))
 		} else if waited {
 			c.check("fail", fmt.Sprintf("frame %d: no screenshot came back", frame))
 		}
 	}
-	c.afterShots(shots, fmt.Sprintf("build/%s/shots-web", game), frames, scale, after)
+	c.afterShots(shots, shownShots, c.path("build", game, "shots"), fmt.Sprintf("build/%s/shots", game), frames, scale, after)
 	return c.summary("shot")
 }
 
 // waitForShots waits for the page to post every screenshot, and reports
 // whether they all arrived. A game that never finishes is given up on, so
 // whoever waits for shot isn't stuck.
-func (c *cli) waitForShots(game string, want int, arrived <-chan string, stopped <-chan string) bool {
-	deadline := time.After(shotWebTimeout)
+func (c *cli) waitForShots(game string, want int, arrived <-chan string, stopped <-chan string, timeout time.Duration) bool {
+	deadline := time.After(timeout)
 	for got := 0; got < want; got++ {
 		select {
 		case <-arrived:
@@ -107,7 +111,7 @@ func (c *cli) waitForShots(game string, want int, arrived <-chan string, stopped
 			return false
 		case <-deadline:
 			c.check("fail", fmt.Sprintf("%s sent %d of %d screenshots within %d seconds and was stopped (does Update or Draw loop forever, or does the game stop on something a browser cannot do?)",
-				game, got, want, int(shotWebTimeout.Seconds())))
+				game, got, want, int(timeout.Seconds())))
 			return false
 		}
 	}

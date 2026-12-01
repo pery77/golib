@@ -97,9 +97,14 @@ func (p *Playthrough) Play(script string) error {
 		text.update += shift
 		p.script.texts = append(p.script.texts, text)
 	}
+	for _, name := range add.gamepadNames {
+		name.update += shift
+		p.script.gamepadNames = append(p.script.gamepadNames, name)
+	}
 	// The script reads moves and sticks in update order.
 	slices.SortStableFunc(p.script.moves, func(a, b mouseMove) int { return a.update - b.update })
 	slices.SortStableFunc(p.script.sticks, func(a, b stickMove) int { return a.update - b.update })
+	slices.SortStableFunc(p.script.gamepadNames, func(a, b typing) int { return a.update - b.update })
 	return nil
 }
 
@@ -170,4 +175,33 @@ func (p *Playthrough) Quit() bool {
 func (p *Playthrough) LastInput() *Input {
 	in := p.input
 	return &in
+}
+
+// RunUntil runs updates, one at a time, until done reports true after one of
+// them, at most max of them, or until the game calls golib.Quit. It reports
+// whether done came true, so a test waits for a scene, a grab or a game over
+// without counting updates:
+//
+//	over, err := play.RunUntil(func() bool { _, ok := play.Scene().(*gameOverScene); return ok }, 600)
+func (p *Playthrough) RunUntil(done func() bool, max int) (bool, error) {
+	for range max {
+		if p.quit {
+			return false, nil
+		}
+		if err := p.Run(1); err != nil {
+			return false, err
+		}
+		if done() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Script returns all the input played so far and queued, as one script with
+// update numbers counted from the first update, which golib shot --input
+// plays the same way: a test that finds a bug, by hand or from random input,
+// prints it, and the shot of the same run is one command away.
+func (p *Playthrough) Script() string {
+	return p.script.String()
 }

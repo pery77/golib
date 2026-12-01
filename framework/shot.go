@@ -142,6 +142,9 @@ type touchHold struct {
 // mouse button in update 101 and presses A on gamepad 0 in update 120. Fingers
 // come as "Touch@40:200,600", one tap, or "Touch@40-90:200,600", a finger held,
 // and text as "Type@130:LDA\s#1", which Input.TypedText gives update 130.
+// "GamepadName@1:DualSense\sWireless\sController" names gamepad 0 from update
+// 1 on, connected even before a button is pressed, so prompts for its type and
+// long names can be tried; its name is otherwise "golib shot".
 type inputScript struct {
 	keys           []hold[Key]
 	buttons        []hold[MouseButton]
@@ -151,6 +154,7 @@ type inputScript struct {
 	wheel          []wheelTurn
 	touches        []touchHold // one finger each, in the script's order
 	texts          []typing
+	gamepadNames   []typing // gamepad 0's name from an update on, in update order
 }
 
 // typing is text typed in update number update.
@@ -201,6 +205,15 @@ func parseInputScript(script string) (inputScript, error) {
 			text = strings.NewReplacer(`\\`, `\`, `\s`, " ").Replace(text)
 			s.texts = append(s.texts, typing{update: update, text: text})
 			continue
+		case strings.EqualFold(name, "GamepadName"):
+			updateText, text, hasColon := strings.Cut(when, ":")
+			update, err := strconv.Atoi(updateText)
+			if !hasColon || err != nil || update < 1 || text == "" {
+				return inputScript{}, inputScriptError(item, `GamepadName@update:name names gamepad 0 from an update on, with \s for a space, such as GamepadName@1:DualSense\sWireless\sController`)
+			}
+			text = strings.NewReplacer(`\\`, `\`, `\s`, " ").Replace(text)
+			s.gamepadNames = append(s.gamepadNames, typing{update: update, text: text})
+			continue
 		case strings.EqualFold(name, "MouseWheel"):
 			update, amount, ok := parseAmountAt(when)
 			if !ok {
@@ -239,6 +252,7 @@ func parseInputScript(script string) (inputScript, error) {
 	}
 	sort.SliceStable(s.moves, func(i, j int) bool { return s.moves[i].update < s.moves[j].update })
 	sort.SliceStable(s.sticks, func(i, j int) bool { return s.sticks[i].update < s.sticks[j].update })
+	sort.SliceStable(s.gamepadNames, func(i, j int) bool { return s.gamepadNames[i].update < s.gamepadNames[j].update })
 	return s, nil
 }
 
@@ -380,12 +394,17 @@ func (s inputScript) at(update int) Input {
 		}
 	}
 
-	if len(s.gamepadButtons) == 0 && len(s.sticks) == 0 {
+	if len(s.gamepadButtons) == 0 && len(s.sticks) == 0 && len(s.gamepadNames) == 0 {
 		return in
 	}
 	gamepad := &in.gamepads[0]
 	gamepad.connected = true
 	gamepad.name = scriptedGamepadName
+	for _, n := range s.gamepadNames {
+		if n.update <= update {
+			gamepad.name = n.text
+		}
+	}
 	for _, h := range s.gamepadButtons {
 		if heldAt(s.gamepadButtons, h.of, update) {
 			gamepad.down[h.of] = true
@@ -513,4 +532,59 @@ func savePicture(target device.Target, path string, scale int, opacity bool) err
 		return fmt.Errorf("golib.Run: could not save the screenshot %s", path)
 	}
 	return nil
+}
+
+// String writes the script back as golib shot's --input takes it, items in
+// the order of their first update. Parsing it gives the same input.
+func (s inputScript) String() string {
+	type item struct {
+		update int
+		text   string
+	}
+	var items []item
+	span := func(first, last int) string {
+		if first == last {
+			return strconv.Itoa(first)
+		}
+		return strconv.Itoa(first) + "-" + strconv.Itoa(last)
+	}
+	number := func(v float32) string { return strconv.FormatFloat(float64(v), 'g', -1, 32) }
+	escape := strings.NewReplacer(`\`, `\\`, " ", `\s`).Replace
+	for _, h := range s.keys {
+		items = append(items, item{h.first, keyNames[h.of] + "@" + span(h.first, h.last)})
+	}
+	for _, h := range s.buttons {
+		items = append(items, item{h.first, mouseButtonNames[h.of] + "@" + span(h.first, h.last)})
+	}
+	for _, h := range s.gamepadButtons {
+		items = append(items, item{h.first, gamepadButtonNames[h.of] + "@" + span(h.first, h.last)})
+	}
+	for _, m := range s.moves {
+		items = append(items, item{m.update, fmt.Sprintf("Mouse@%d:%s,%s", m.update, number(m.x), number(m.y))})
+	}
+	for _, st := range s.sticks {
+		name := "GamepadLeftStick"
+		if st.right {
+			name = "GamepadRightStick"
+		}
+		items = append(items, item{st.update, fmt.Sprintf("%s@%d:%s,%s", name, st.update, number(st.x), number(st.y))})
+	}
+	for _, w := range s.wheel {
+		items = append(items, item{w.update, fmt.Sprintf("MouseWheel@%d:%s", w.update, number(w.amount))})
+	}
+	for _, t := range s.touches {
+		items = append(items, item{t.first, fmt.Sprintf("Touch@%s:%s,%s", span(t.first, t.last), number(t.x), number(t.y))})
+	}
+	for _, t := range s.texts {
+		items = append(items, item{t.update, fmt.Sprintf("Type@%d:%s", t.update, escape(t.text))})
+	}
+	for _, n := range s.gamepadNames {
+		items = append(items, item{n.update, fmt.Sprintf("GamepadName@%d:%s", n.update, escape(n.text))})
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].update < items[j].update })
+	texts := make([]string, len(items))
+	for i, it := range items {
+		texts[i] = it.text
+	}
+	return strings.Join(texts, " ")
 }

@@ -75,6 +75,9 @@ Commands:
                           --save <file.json> starts the game with that data saved, such as a
                           finished level; --scale <1-8> enlarges the pictures (see docs/tooling.md)
                           --crop x,y,w,h also saves that part of each, enlarged, to read it;
+                          --compare compares them with the web's, or the web's with them;
+                          --input @file reads the script from a file;
+                          --out <folder> saves elsewhere; --timeout <s> lets it run longer;
                           --sheet also joins them, shrunk, into sheet.png, to look over
                           many frames in one picture
                           --web takes the same shots of the web build, in a browser with no

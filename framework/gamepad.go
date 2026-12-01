@@ -218,7 +218,8 @@ var playingWithGamepad atomic.Bool
 // It follows the player: false until a gamepad button is pressed or a stick is
 // tilted, then true until a key, the mouse or a finger is used, and so on.
 // Between the two it holds its answer, so the prompts don't change while the
-// player does nothing. Under golib shot it is true when the --input script
+// player does nothing. A Playthrough follows its script the same way. Under
+// golib shot it is true when the --input script
 // has gamepad items in it.
 func PlayingWithGamepad() bool {
 	return playingWithGamepad.Load()
