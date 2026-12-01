@@ -76,14 +76,32 @@ func prompts(input *golib.Input) hudInput {
 	if !golib.PlayingWithGamepad() {
 		return hudInput{breakPrompt: "Click the crate, or press F, to break it", pausePrompt: "Esc: pause"}
 	}
+	pad := padButtons(input)
+	return hudInput{breakPrompt: pad.left + ": break the crate", pausePrompt: pad.start + ": pause"}
+}
+
+// padNames are what gamepad 0's buttons are called on it, by their place:
+// golib's GamepadA is the bottom one, which Xbox gamepads call A,
+// PlayStation ones Cross and Nintendo ones B. The HUD and every menu name
+// buttons with them, so the prompts agree.
+type padNames struct {
+	bottom, right, left, top, start string
+}
+
+// padButtons names gamepad 0's buttons for its type.
+func padButtons(input *golib.Input) padNames {
 	switch input.GamepadType(0) {
 	case golib.GamepadTypePlayStation:
-		return hudInput{breakPrompt: "Square: break the crate", pausePrompt: "Options: pause"}
+		return padNames{bottom: "Cross", right: "Circle", left: "Square", top: "Triangle", start: "Options"}
 	case golib.GamepadTypeNintendo:
-		return hudInput{breakPrompt: "Y: break the crate", pausePrompt: "+: pause"}
+		return padNames{bottom: "B", right: "A", left: "Y", top: "X", start: "+"}
 	}
-	return hudInput{breakPrompt: "X: break the crate", pausePrompt: "Menu: pause"}
+	return xboxNames
 }
+
+// xboxNames are an Xbox gamepad's names, which scenes start with until their
+// first update names the gamepad there is.
+var xboxNames = padNames{bottom: "A", right: "B", left: "X", top: "Y", start: "Menu"}
 
 // roomTitle is a room's name for the HUD: "The great hall".
 func roomTitle(room string) string {

@@ -328,6 +328,13 @@ func (w *world) step(want intent, dt float32) events {
 	// next Move.
 	w.stepLift(dt, &happened)
 	w.stepPlayer(want, dt, &happened)
+	if w.over {
+		// The last grab's time on the floor is up: the guards stop here, or
+		// the one that grabbed would grab again.
+		w.poseAll()
+		w.animate(dt)
+		return happened
+	}
 	for _, g := range w.guards {
 		w.stepGuard(g, dt, &happened)
 	}
