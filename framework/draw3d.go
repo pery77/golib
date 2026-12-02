@@ -1444,6 +1444,9 @@ type state3D struct {
 	lineMesh  device.Mesh
 	instances []float32 // the instances of the draw being built
 
+	lampInstances []float32     // the instances a lamp's shadow tile sees, for the tile being drawn
+	lampGroups    []shadowGroup // their groups
+
 	shadowBent     *shadowProgram  // the shadow program that bends, once a pass needs it
 	decals         *decalProgram   // the program that presses decals, once a pass has one
 	outline        *outlineProgram // the programs that draw outlines, once a pass has one
@@ -1839,16 +1842,17 @@ func (r *state3D) draw(pass *pass3D) {
 	r.animation = r.animation[:0]
 	built := make([]shadowGroup, len(groups))
 	for k, g := range groups {
-		var data []float32
+		var data, spheres []float32
 		bending := groupAnimationOf(&pass.items[g.items[0]], len(r.animation)/4)
 		for _, i := range g.items {
 			item := &pass.items[i]
 			tint := colorFloats(item.tint)
 			data = append(data, item.model[:]...)
 			data = append(data, tint[:]...)
+			spheres = append(spheres, item.center.X, item.center.Y, item.center.Z, item.radius)
 			r.animation = append(r.animation, pass.animation[item.anim.at:item.anim.at+item.anim.floats]...)
 		}
-		built[k] = shadowGroup{gpu: g.gpu, material: g.material, instances: data, animation: bending, lightmap: g.lightmap}
+		built[k] = shadowGroup{gpu: g.gpu, material: g.material, instances: data, spheres: spheres, animation: bending, lightmap: g.lightmap}
 	}
 	seeThroughBending := make([]groupAnimation, len(seeThrough))
 	for k, i := range seeThrough {

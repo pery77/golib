@@ -171,9 +171,9 @@ type Light struct {
 	Cone float32
 
 	// Shadows makes the lamp cast shadows from everything solid, as the sun
-	// does. A spotlight's cost one more drawing of the world a frame, a
-	// point light's six: a pass gives shadows to the 4 nearest lamps that
-	// ask for them.
+	// does. A spotlight's cost one more drawing a frame of what its cone and
+	// Range hold, a point light's six of what is within its Range: a pass
+	// gives shadows to the 4 nearest lamps that ask for them.
 	Shadows bool
 
 	// ShadowSoftness blurs the edges of the lamp's shadows by about this

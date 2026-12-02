@@ -178,7 +178,8 @@ func lampShadowsFor(lights []Light) lampShadows {
 	return out
 }
 
-// drawLampShadows draws the solid groups into the lamps' tiles.
+// drawLampShadows draws the solid groups into the lamps' tiles: into each,
+// only what its view holds, as a spotlight sees little of a world.
 func (r *state3D) drawLampShadows(lamps *lampShadows, groups []shadowGroup, clear bool) {
 	programs := r.shadowPrograms(groups)
 	culling := true
@@ -187,12 +188,57 @@ func (r *state3D) drawLampShadows(lamps *lampShadows, groups []shadowGroup, clea
 		x, y := k%lampTilesAcross*lampTile, shadowResolution+k/lampTilesAcross*lampTile
 		device.BeginShadow(r.shadowMap, x, y, lampTile, lampTile, clear && k == 0)
 		lightViewProjection := [16]float32(view)
+		seen := r.seenBy(frustumOf(view), groups)
 		for bending, s := range programs {
-			r.drawShadowGroups(s, &lightViewProjection, groups, bending == 1, &culling)
+			r.drawShadowGroups(s, &lightViewProjection, seen, bending == 1, &culling)
 		}
 	}
 	device.EndShadow()
 	device.SetCulling(true)
+}
+
+// seenBy returns the groups with only their instances inside sight. An
+// animated group is kept whole when any of it is inside, as its instances
+// find their bones by their place in it.
+func (r *state3D) seenBy(sight frustum, groups []shadowGroup) []shadowGroup {
+	total := 0
+	for _, g := range groups {
+		total += len(g.instances)
+	}
+	if cap(r.lampInstances) < total {
+		r.lampInstances = make([]float32, 0, total)
+	}
+	kept := r.lampInstances[:0] // never grows past its capacity: the groups below point into it
+	seen := r.lampGroups[:0]
+	for _, g := range groups {
+		inside := func(i int) bool {
+			s := g.spheres[4*i : 4*i+4]
+			return sight.sees(Vector3{X: s[0], Y: s[1], Z: s[2]}, s[3])
+		}
+		count := len(g.instances) / device.InstanceFloats
+		if g.animation.stride > 0 {
+			for i := range count {
+				if inside(i) {
+					seen = append(seen, g)
+					break
+				}
+			}
+			continue
+		}
+		from := len(kept)
+		for i := range count {
+			if inside(i) {
+				kept = append(kept, g.instances[i*device.InstanceFloats:(i+1)*device.InstanceFloats]...)
+			}
+		}
+		if len(kept) > from {
+			part := g
+			part.instances = kept[from:len(kept):len(kept)]
+			seen = append(seen, part)
+		}
+	}
+	r.lampGroups = seen
+	return seen
 }
 
 // shadowPrograms returns the programs the groups' shadows are drawn with:
@@ -371,6 +417,7 @@ type shadowGroup struct {
 	gpu       device.Mesh
 	material  *material3D
 	instances []float32
+	spheres   []float32 // each instance's center and radius in the world, four floats each
 	animation groupAnimation
 	lightmap  *texture3D // for the picture: the light baked for it, or nil
 }
