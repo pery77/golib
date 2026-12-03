@@ -163,7 +163,7 @@ const playthrough = "Enter@1" +
 	" E@948-996 Up@997-1300 E@1021-1250" +
 	// Behind the guard's back to the stairs, up to the gallery and its key,
 	// and down the ramp to the second door.
-	" Up@1650-1700 E@1701-1749 Up@1750-1880 Q@1881-1929 Up@1930-2135 Q@2136-2184 Up@2185-2440 Q@2441-2489 Up@2490-2700" +
+	" Up@1627-1700 E@1701-1749 Up@1750-1880 Q@1881-1929 Up@1930-2135 Q@2136-2184 Up@2185-2440 Q@2441-2489 Up@2490-2700" +
 	// Through the corridor to the lift hall, round to the crate by the lift,
 	// broken with Space for the last key.
 	" E@2705-2753 Up@2754-2865 E@2876-2924 Up@2925-2985 Space@2992 Up@3033-3058" +

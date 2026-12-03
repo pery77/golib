@@ -211,7 +211,7 @@ To move GoLib to a newer SDK:
 
 ## Screenshots
 
-`golib shot [game] [frame...] [--input "<script>"] [--save <file>] [--scale <n>]` builds a game and runs it with these environment variables set:
+`golib shot [game] [frame...] [--input "<script>"] [--save <file>] [--scale <n>] [--crop x,y,w,h] [--sheet] [--compare] [--out <folder>] [--timeout <seconds>]` builds a game and runs it with these environment variables set:
 
 | Variable | Value |
 | --- | --- |
@@ -223,7 +223,7 @@ To move GoLib to a newer SDK:
 
 `golib.Run` reads them, so games need no code for screenshots. It opens a hidden window, runs exactly one update per frame without waiting, draws each frame into an off-screen texture, runs the post-processing shaders over the requested frames and saves them as `frame-NNNNNN.png` (RGB, no alpha channel; RGBA for a game with `Config.Transparent`, whose pictures keep the opacity it drew with, so the parts it leaves clear are clear in the file). Screenshots are always the screen's size, `Config.Width` by `Config.Height`, and ignore fullscreen. Then `Run` returns and the game exits. Frame N always shows the game after N updates, so the same code gives the same pictures on any machine, as long as the game bases its timing on `dt`. A game whose world follows the wall clock instead reads it with `golib.Now`, which under `golib shot` is the time the program started plus 1/60 of a second for every update run, so its world moves in the pictures as it does when played, and they repeat too; with `time.Now` it would move by however long the pictures took to make.
 
-The CLI stops a game that is still running after 120 seconds. It then prints an `[ok]` line for each saved file and a `[fail]` line for each missing one.
+The CLI stops a game that is still running after 120 seconds, or after `--timeout <seconds>`, up to 3600, for a long run. `--out <folder>` saves the pictures, and everything made from them, in that folder instead of `build/<game>/shots/`; it isn't emptied, only rid of the `frame-*` and `sheet*.png` files an earlier shot left, so it can be a report's evidence folder, and two shots of one game, by two agents, don't clear each other's. It then prints an `[ok]` line for each saved file and a `[fail]` line for each missing one.
 
 `--save <file.json>` gives the game data to start from, so a shot can open on level 8, with the music off, instead of playing all the way there. The file holds one saved value per name, exactly what `golib.SaveData` stores:
 
@@ -236,17 +236,28 @@ The framework puts those values in memory before `main` runs, so a scene built i
 
 `--scale <n>`, from 1 to 8, enlarges every picture by whole numbers with nearest-neighbour sampling, the way the window enlarges pixel art, so a 320 by 180 game with `--scale 3` saves 960 by 540 pictures of exactly the pixels the game drew. Use it when a pixel art game is too small to judge: the game still runs at the screen's size, so the shots show the same thing, only bigger. A game with `Config.PixelArt` draws each enlarged picture at its size, as a window that size would: its pixels enlarged whole all the same, and what it draws at the window's resolution, frames with `DrawOptions.FullResolution` and text with `TextOptions.FullResolution`, as sharp as there; other games' pictures are enlarged after they are drawn.
 
-`--input` plays keyboard and mouse input, so shots can reach every scene. It takes items separated by spaces:
+A game that calls `golib.SetShotState` also gets its state beside each picture, `frame-NNNNNN.json`, whatever its function returns after that update, and the frame's `[ok]` line says so: the score, the level or which window is open, read instead of guessed from pixels (see "The game's state beside its screenshots" in [framework/README.md](../framework/README.md)). Web shots write no state.
+
+`--crop x,y,width,height` also saves, beside each picture, `frame-NNNNNN-crop.png`: that part of the screen, in the screen's pixels whatever `--scale` says, enlarged by a whole number, up to 4 and to about 960 pixels wide, with nearest-neighbour sampling, so small text and pixel art can be read and every pixel is the game's. A part outside the picture is a `[fail]` line. The CLI makes it from the saved files, so it works with `--web` too.
+
+`--sheet` also joins the screenshots into a contact sheet, `sheet.png` in the same folder: each one shrunk to at most 640 pixels wide, averaged so that text stays readable, with its frame number in yellow on a strip under it, where it covers nothing the game drew, three to a row and twelve to a file (`sheet-1.png`, `sheet-2.png` and so on when there are more). It is for looking over many frames at once, a whole run or every screen of a game, in one picture instead of twelve; open a frame's own file for its details. The CLI makes it, in `tools/cli/sheet.go`, from the files the game saved, so it works with `--web` too.
+
+`--compare` compares each screenshot with the one of the same frame taken the other way: the desktop's in `shots/` with the web's in `shots-web/`, or, with `--web`, the other way round. Take the other ones first, with the same frames, input and `--scale`. A frame with the same pixels is an `[ok]` line; one that differs is a `[warn]` line with how many pixels, and `frame-NNNNNN-diff.png` beside it shows them in red over the picture, dimmed. A frame with nothing to compare with is a `[fail]` line.
+
+`--input` plays keyboard and mouse input, so shots can reach every scene. `--input @file` reads the script from a file instead, items separated by spaces or lines, for scripts too long for a command line, such as a bot's whole run. It takes items separated by spaces:
 
 | Item | Effect |
 | --- | --- |
 | `Name@N` | Holds a key or mouse button down in update N only: one press or click |
 | `Name@A-B` | Holds it down from update A to update B, both included |
-| `Mouse@N:X,Y` | Moves the mouse pointer to pixel X, Y in update N; it stays there until the next move. Before the first move it is at 0, 0. |
+| `Mouse@N:X,Y` | Moves the mouse pointer to pixel X, Y of the screen, `Config.Width` by `Config.Height` and not the window, in update N; it stays there until the next move. Before the first move it is at 0, 0. |
 | `MouseWheel@N:A` | Turns the mouse wheel by A notches in update N: up when positive, down when negative |
 | `GamepadLeftStick@N:X,Y`, `GamepadRightStick@N:X,Y` | Tilts a stick of gamepad 0 to X, Y, each from -1 to 1, in update N; it stays there until the next tilt |
 | `Touch@N:X,Y`, `Touch@A-B:X,Y` | Puts a finger on the touch screen at pixel X, Y, for update N or from update A to update B. Each item is a finger of its own, so two whose updates overlap are two fingers at once |
+| `GamepadName@N:NAME` | Names gamepad 0 NAME from update N on, with `\s` for a space, and connects it even before a button is pressed: `GamepadName@1:DualSense\sWireless\sController` makes `Input.GamepadType` say PlayStation, to see a game's PlayStation or Nintendo prompts, or how a long name fits. Without it the gamepad is named `golib shot` |
 | `Type@N:TEXT` | Types TEXT in update N, which `Input.TypedText` gives it. A space ends the item, so `\s` is a space and `\\` a backslash: `Type@30:LDA\s#1` types `LDA #1`. It presses no keys: add `Enter@N` and the like for those |
+
+Two items of one key that touch, `Space@10 Space@11`, are one hold, one press: leave an update between presses, `Space@10 Space@12`. Whoever turns a bot's actions into a script must keep that gap.
 
 Names are the `golib.Key` constants without `Key` (`Enter`, `Escape`, `Space`, `Left`, `A`, `Zero`), the `golib.MouseButton` constants (`MouseLeft`, `MouseRight`, `MouseMiddle`) and the `golib.GamepadButton` constants (`GamepadA`, `GamepadStart`, `GamepadUp`), in any letter case. The game sees a press in the first update of each hold, exactly as `Input.KeyPressed`, `Input.MousePressed` and `Input.GamepadPressed` report real ones. Gamepad items act on gamepad 0, which is connected, with the name `golib shot`, whenever the script has a gamepad item; real devices are ignored. A script with a gamepad item in it is played with the gamepad, so `golib.PlayingWithGamepad` is true in every frame of those shots and a game's prompts show gamepad buttons; the gamepad's name, `golib shot`, is of no known type, so `Input.GamepadType` says `GamepadTypeXbox`. A script with a `Touch` item in it is played with fingers, so `golib.PlayingWithTouch` is true in every frame of those shots, not only in the ones a finger is down in, and a game draws its on-screen controls in them; the oldest finger moves the mouse pointer and holds its left button, as it does in a browser. Frame N is drawn right after update N, so `golib shot 90 --input "Enter@1 Escape@60"` shows the game 30 updates after Escape went down, and `--input "Mouse@10:640,500 MouseLeft@11"` clicks at 640, 500. An invalid item makes the game exit with an error that lists the names. Quote the script in every shell.
 

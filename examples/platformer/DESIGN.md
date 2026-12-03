@@ -45,8 +45,8 @@ The ledges are three tiles, 48 pixels, above what the hero jumps from; a jump ri
 ## Screens
 Each screen is a scene in `scenes.go`:
 - **Title:** the level, darkened, under the game's name, its controls, a Play / Quit menu that works with the keyboard, the mouse (pointer and wheel) and a gamepad, and the name of the connected gamepad.
-- **Play:** the level, with a camera that follows the hero, clouds that drift slower than the camera, and the count of opened chests. Each play gets its own random clouds.
-- **Pause:** the level, frozen, under a "Paused" message.
+- **Play:** the level, with a camera that follows the hero, inside the level but free to rise 44 pixels above its top, into the sky, so a jump from the highest ledge stays in view; clouds that drift slower than the camera; the count of opened chests; and how to pause, Esc or Start, by what the player plays with. Each play gets its own random clouds.
+- **Pause:** the level, frozen, under a "Paused" message, without the play screen's hint.
 - **Won:** the finished level under a "You win!" message.
 
 There is no game over screen, because there is no way to lose.
@@ -78,3 +78,4 @@ Follows the framework, one feature at a time:
 - 2026-09-16: `assets/` with the sprite sheets of "A platformer in the forest" (CC0, by Buch; see `assets/ATTRIBUTION.md`), not drawn yet because GoLib can't load images until M4, and `assets.go`, so `golib dist` embeds the folder.
 - 2026-09-17: version 0.2.0, drawn with the forest art on a 320 by 180 pixel art screen. The level is a Tiled map that scrolls, with a far layer in parallax. Coins became chests, and the gap became water; snakes crawl on the ground, and the hero slashes them. The hero walks, jumps and slashes with the sheet's animations. `icon.png` is now the hero.
 - 2026-09-17: the camera is GoLib's `golib.Camera` (M6), instead of the game's own; it shows the same picture.
+- 2026-12-01, from a QA pass: the pause hint says Start to a gamepad player and is gone under the pause and won messages; the camera may rise above the level's top, so a jump from the highest ledge no longer takes the hero out of view. `state.go` gives `golib shot` the game's state, and `scenes_test.go` plays the scenes with `golib.NewPlaythrough`.

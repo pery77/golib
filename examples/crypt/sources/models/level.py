@@ -120,7 +120,7 @@ EXIT = (18.4, UPPER, 39.2)
 
 CHECKPOINTS = [
     ("entry hall", (0, 0, 3.0), 0),
-    ("great hall", (0, 0, 12.4), 0),
+    ("great hall", (0, 0, 11.0), 0),  # out of sight of the hall's guard, through the corridor's mouth
     ("lift hall", (11.0, 0, 15.7), 90),
     ("exit chamber", (18.2, UPPER, 27.6), 0),
 ]
