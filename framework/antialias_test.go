@@ -46,6 +46,7 @@ func drawFrame(t *testing.T, config Config, draw func(*Screen)) *image.NRGBA {
 			return
 		}
 		whole := device.Rectangle{Width: float32(config.Width), Height: float32(config.Height)}
+		render.seeThrough = transparentWindow(config)
 		if err = render.present(&target, whole, 0); err != nil {
 			return
 		}

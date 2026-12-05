@@ -15,6 +15,8 @@
 //     the map layer by layer, with sprites between them.
 //   - art.go names the sprite sheets, their frames and animations, and the map.
 //   - sounds.go holds the sound effects, which GoLib makes in code.
+//   - state.go says where the game is, for golib shot to write beside its
+//     screenshots.
 //   - assets/ holds the pictures and the level, assets/maps/forest.tmx, which
 //     opens in Tiled; assets.go puts the folder inside golib dist builds.
 //   - DESIGN.md says what the game is, its controls and where its numbers live.
@@ -52,6 +54,9 @@ func main() {
 		// The level waits while the player works in another program.
 		PauseUnfocused: true,
 	}
+	// golib shot writes this beside each screenshot, so a test or an agent
+	// reads where the game is instead of guessing it from the picture.
+	golib.SetShotState(shotState)
 	if err := golib.Run(newTitleScene(), config); err != nil {
 		log.Fatal(err)
 	}

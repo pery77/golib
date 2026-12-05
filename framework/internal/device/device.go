@@ -10,7 +10,10 @@
 //	web*.go      //go:build js    WebGL 2 and Web Audio in a browser
 //
 // raylib_darwin.go holds what the window needs on macOS alone, and
-// raylib_other.go the same functions for Windows and Linux.
+// raylib_other.go the same functions for Windows and Linux. workarea_*.go
+// ask Windows which part of a monitor its taskbar leaves free, and give the
+// whole monitor on Linux; pointer_*.go ask Windows where the mouse pointer
+// is, and have no answer on Linux.
 // raylib_android.go holds what differs on a phone, where raylib is built with
 // cgo and the game is a library Android loads: the screen, the fingers, the
 // back button and the save folder; raylib_desktop.go has the same functions

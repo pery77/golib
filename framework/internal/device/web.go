@@ -160,7 +160,7 @@ func DeleteFromStore(name string) error {
 // reports whether it is ready. hidden has no meaning in a browser: a page is
 // shown or it isn't, and golib shot doesn't run here; nor has resizable: the
 // canvas follows the page.
-func OpenWindow(width, height int, title string, hidden, resizable, highDPI bool) bool {
+func OpenWindow(width, height int, title string, hidden, resizable, highDPI, transparent bool) bool {
 	if !js_().Truthy() {
 		return false
 	}
@@ -229,6 +229,34 @@ func SetWindowSize(width, height int) {}
 
 // SetWindowPosition is nothing here.
 func SetWindowPosition(x, y int) {}
+
+// TransparentWindows says that a page's canvas is never see-through: there
+// is no desktop behind it.
+const TransparentWindows = false
+
+// SetMousePassthrough is nothing here, and PointerPosition has no answer:
+// the canvas always takes the mouse.
+func SetMousePassthrough(on bool) {}
+
+func PointerPosition() (x, y float32, ok bool) {
+	return 0, 0, false
+}
+
+// SetWindowFrame and SetWindowOnTop are nothing here: a page has no frame of
+// its own and sits in its tab.
+func SetWindowFrame(on bool) {}
+
+func SetWindowOnTop(on bool) {}
+
+// InSystemFullscreen is always false here: see HasSystemFullscreen.
+func InSystemFullscreen() bool {
+	return false
+}
+
+// WorkArea returns the canvas, as MonitorBounds does.
+func WorkArea() (x, y, width, height int) {
+	return 0, 0, frame.width, frame.height
+}
 
 // SetWindowMinSize is nothing here.
 func SetWindowMinSize(width, height int) {}
@@ -331,7 +359,7 @@ func SetCursorLocked(locked bool) {
 //
 // scale enlarges the picture by whole numbers, nearest neighbour, as the
 // window enlarges pixel art.
-func SavePicture(target Target, path string, scale int) bool {
+func SavePicture(target Target, path string, scale int, opacity bool) bool {
 	picture := enlarge(opaque(ReadTarget(target)), scale)
 	var file bytes.Buffer
 	if err := png.Encode(&file, picture); err != nil {

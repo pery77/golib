@@ -3,6 +3,8 @@ package golib
 import (
 	"math"
 	"testing"
+
+	"golib/internal/device"
 )
 
 // OpenURL opens web pages and mails to write, and refuses anything else,
@@ -97,5 +99,99 @@ func TestDisplayScaleIsOneUntilRunLooks(t *testing.T) {
 	defer displayScale.Store(0)
 	if got := DisplayScale(); got != 2 {
 		t.Errorf("DisplayScale() is %v after a Retina screen was seen, want 2", got)
+	}
+}
+
+// WorkArea has nothing to say until Run looks at the monitor.
+func TestWorkAreaIsZerosUntilRunLooks(t *testing.T) {
+	workAreaSeen.Store(nil)
+	if x, y, w, h := WorkArea(); x != 0 || y != 0 || w != 0 || h != 0 {
+		t.Errorf("WorkArea before Run looked: %d, %d, %d by %d, want zeros", x, y, w, h)
+	}
+	workAreaSeen.Store(&[4]int{0, 30, 2560, 1330})
+	t.Cleanup(func() { workAreaSeen.Store(nil) })
+	if x, y, w, h := WorkArea(); x != 0 || y != 30 || w != 2560 || h != 1330 {
+		t.Errorf("WorkArea: %d, %d, %d by %d, want what Run saw: 0, 30, 2560 by 1330", x, y, w, h)
+	}
+}
+
+// A game that docks its window, without a frame, over other programs' and at
+// a place of its choosing, gets all of it in the next frame, with the place
+// standing over the centering of the new size.
+func TestAWindowDocksWhereTheGameAsks(t *testing.T) {
+	openTestWindow(t, 64, 64)
+	t.Cleanup(func() {
+		SetWindowFrame(true)
+		SetWindowOnTop(false)
+		positionWanted.Store(nil)
+	})
+	var display window
+	frame := func() { onMainThread(func() { display.apply(false) }) }
+	place := func() (x, y, width, height int) {
+		onMainThread(func() {
+			monitorX, monitorY, _, _ := device.MonitorBounds()
+			x, y = device.WindowPosition()
+			x, y = x-monitorX, y-monitorY
+			width, height = device.WindowSize()
+		})
+		return
+	}
+
+	SetWindowFrame(false)
+	SetWindowOnTop(true)
+	SetWindowPosition(40, 50)
+	SetWindowSize(200, 100)
+	frame()
+	if !display.frameHidden || !display.onTop {
+		t.Errorf("after the frame: frame hidden %v, on top %v, want both", display.frameHidden, display.onTop)
+	}
+	if x, y, width, height := place(); x != 40 || y != 50 || width != 200 || height != 100 {
+		t.Errorf("the window is at %d, %d, %d by %d, want 40, 50, 200 by 100", x, y, width, height)
+	}
+
+	// The frame comes back around the same drawing area.
+	SetWindowFrame(true)
+	SetWindowOnTop(false)
+	frame()
+	if display.frameHidden || display.onTop {
+		t.Errorf("after asking for the frame back: frame hidden %v, on top %v, want neither", display.frameHidden, display.onTop)
+	}
+	if _, _, width, height := place(); width != 200 || height != 100 {
+		t.Errorf("the window with its frame back draws in %d by %d, want 200 by 100", width, height)
+	}
+}
+
+// Fullscreen keeps the window as it is: what a game asks of its frame and
+// its place waits until it is a window again.
+func TestAWindowsFrameAndPlaceWaitForFullscreenToEnd(t *testing.T) {
+	openTestWindow(t, 64, 64)
+	t.Cleanup(func() {
+		SetFullscreen(false)
+		SetWindowFrame(true)
+		positionWanted.Store(nil)
+	})
+	var display window
+	frame := func() { onMainThread(func() { display.apply(false) }) }
+
+	SetFullscreen(true)
+	frame()
+	SetWindowFrame(false)
+	SetWindowPosition(30, 20)
+	frame()
+	if display.frameHidden {
+		t.Error("the frame was taken away in fullscreen")
+	}
+	if positionWanted.Load() == nil {
+		t.Error("the place asked for in fullscreen was dropped, and should wait")
+	}
+
+	SetFullscreen(false)
+	frame() // leaves fullscreen
+	frame() // and dresses the window
+	if !display.frameHidden {
+		t.Error("out of fullscreen, the window kept its frame")
+	}
+	if positionWanted.Load() != nil {
+		t.Error("out of fullscreen, the window didn't move where the game asked")
 	}
 }

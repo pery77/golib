@@ -3,8 +3,11 @@
 package device
 
 import (
+	"bytes"
 	"image"
 	"image/color"
+	"image/png"
+	"os"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
@@ -79,7 +82,11 @@ func DeleteFromStore(name string) error { return nil }
 // bottom of the next, cut along a line across the screen that flickers while
 // the picture moves, most of all in fullscreen. A hidden window, for golib
 // shot, has no monitor to wait for.
-func OpenWindow(width, height int, title string, hidden, resizable, highDPI bool) bool {
+//
+// With transparent, the window's background is see-through: where the frame
+// leaves an opacity below 1, the desktop shows through it. A window is made
+// so when it opens and stays so. A hidden one has no desktop behind it.
+func OpenWindow(width, height int, title string, hidden, resizable, highDPI, transparent bool) bool {
 	rl.SetTraceLogLevel(rl.LogWarning)
 	windowHighDPI = highDPI
 	var flags uint32
@@ -94,6 +101,9 @@ func OpenWindow(width, height int, title string, hidden, resizable, highDPI bool
 	if highDPI {
 		flags |= rl.FlagWindowHighdpi
 	}
+	if transparent && !hidden {
+		flags |= rl.FlagWindowTransparent
+	}
 	rl.SetConfigFlags(flags)
 	width, height = windowRequest(width, height)
 	rl.InitWindow(int32(width), int32(height), title)
@@ -103,7 +113,34 @@ func OpenWindow(width, height int, title string, hidden, resizable, highDPI bool
 	// raylib closes the window when Esc is pressed. GoLib leaves every key to
 	// the game, which calls Quit to end.
 	rl.SetExitKey(rl.KeyNull)
+	mousePassesThrough = false
+	if transparent && !hidden {
+		dropWindowShadow()
+	}
 	return true
+}
+
+// TransparentWindows says that this backend can open a window with a
+// see-through background: see OpenWindow.
+const TransparentWindows = true
+
+// mousePassesThrough is whether the window lets the mouse through now.
+var mousePassesThrough bool
+
+// SetMousePassthrough lets clicks, the wheel and the pointer go through the
+// window to whatever is under it, as if the window weren't there, or takes
+// them again. While they go through, the window hears nothing of the mouse:
+// PointerPosition still says where the pointer is.
+func SetMousePassthrough(on bool) {
+	if on == mousePassesThrough {
+		return
+	}
+	mousePassesThrough = on
+	if on {
+		rl.SetWindowState(rl.FlagWindowMousePassthrough)
+	} else {
+		rl.ClearWindowState(rl.FlagWindowMousePassthrough)
+	}
 }
 
 // CloseWindow closes the game window. Its OpenGL context goes with it, and
@@ -171,6 +208,24 @@ func SetWindowBorder(on bool) {
 	}
 }
 
+// SetWindowFrame shows or hides the window's title bar and edges while the
+// game is in a window, for one that sits on the desktop as a panel does.
+func SetWindowFrame(on bool) {
+	SetWindowBorder(on)
+}
+
+// SetWindowOnTop keeps the window over other programs' windows, or lets them
+// cover it again. On macOS it also shows on every desktop (see
+// joinEveryDesktop in raylib_darwin.go).
+func SetWindowOnTop(on bool) {
+	if on {
+		rl.SetWindowState(rl.FlagWindowTopmost)
+	} else {
+		rl.ClearWindowState(rl.FlagWindowTopmost)
+	}
+	joinEveryDesktop(on)
+}
+
 // ClipboardText is the text on the system's clipboard, or "".
 func ClipboardText() string {
 	return rl.GetClipboardText()
@@ -199,7 +254,14 @@ func SetCursorLocked(locked bool) {
 // SavePicture writes what was drawn into target to a PNG file, scaled by whole
 // numbers when scale is above 1, and reports whether it was written. It is how
 // golib shot saves a frame.
-func SavePicture(target Target, path string, scale int) bool {
+//
+// With opacity, the picture keeps the opacity of its pixels, for a game with
+// a see-through window, whose pixels hold their colors multiplied by it: the
+// file gets the colors back as they were, as a PNG wants them.
+func SavePicture(target Target, path string, scale int, opacity bool) bool {
+	if opacity {
+		return saveWithOpacity(ReadTarget(target), path, scale)
+	}
 	picture := rl.LoadImageFromTexture(target.Texture)
 	defer rl.UnloadImage(picture)
 	rl.ImageFlipVertical(picture) // render textures are stored bottom row first
@@ -209,6 +271,31 @@ func SavePicture(target Target, path string, scale int) bool {
 	// Drop alpha, which blending leaves below 255 at soft edges.
 	rl.ImageFormat(picture, rl.UncompressedR8g8b8)
 	return rl.ExportImage(*picture, path)
+}
+
+// saveWithOpacity writes picture, whose colors are multiplied by their
+// opacity, to a PNG file at path, scale times as large.
+func saveWithOpacity(picture *image.NRGBA, path string, scale int) bool {
+	scale = max(scale, 1)
+	size := picture.Bounds().Size()
+	larger := image.NewNRGBA(image.Rect(0, 0, size.X*scale, size.Y*scale))
+	for y := range larger.Rect.Dy() {
+		for x := range larger.Rect.Dx() {
+			c := picture.NRGBAAt(x/scale, y/scale)
+			if c.A > 0 && c.A < 255 {
+				a := uint32(c.A)
+				c.R = uint8(min(255, (uint32(c.R)*255+a/2)/a))
+				c.G = uint8(min(255, (uint32(c.G)*255+a/2)/a))
+				c.B = uint8(min(255, (uint32(c.B)*255+a/2)/a))
+			}
+			larger.SetNRGBA(x, y, c)
+		}
+	}
+	var file bytes.Buffer
+	if err := png.Encode(&file, larger); err != nil {
+		return false
+	}
+	return os.WriteFile(path, file.Bytes(), 0o644) == nil
 }
 
 // CursorVisible reports whether the mouse pointer shows over the window.

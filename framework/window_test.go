@@ -88,6 +88,52 @@ func TestSmoothSpritesInAWindow(t *testing.T) {
 	}
 }
 
+// TestStretchedAndFlattenedSprites draws a frame wider than it is high, one
+// squashed down the screen, and one turned and then squashed, which is how
+// sprite stacking draws a slice.
+func TestStretchedAndFlattenedSprites(t *testing.T) {
+	useAssets(t, map[string][]byte{"dots.png": pngFile(t, 4, 2)})
+	screen, capture := openTestWindow(t, 16, 8)
+	dots := NewSpriteSheet("dots.png", 2, 2)
+	picture := capture(func() {
+		screen.DrawSprite(dots, 0, 0, 0, DrawOptions{ScaleX: 4})                             // 8 by 2
+		screen.DrawSprite(dots, 0, 0, 4, DrawOptions{Scale: 4, Flatten: 0.5})                // 8 by 4
+		screen.DrawSprite(dots, 0, 16, 0, DrawOptions{Scale: 4, Rotation: 90, Flatten: 0.5}) // turned, 8 by 4
+	})
+	if err := takeError(); err != nil {
+		t.Fatal(err)
+	}
+	// pngFile gives pixel x, y red x and green y.
+	tests := []struct {
+		x, y int
+		want color.NRGBA
+	}{
+		{0, 0, color.NRGBA{R: 0, G: 0, A: 255}},
+		{3, 0, color.NRGBA{R: 0, G: 0, A: 255}},
+		{4, 0, color.NRGBA{R: 1, G: 0, A: 255}},
+		{7, 1, color.NRGBA{R: 1, G: 1, A: 255}},
+		{0, 2, color.NRGBA{}},
+
+		{0, 4, color.NRGBA{R: 0, G: 0, A: 255}},
+		{0, 5, color.NRGBA{R: 0, G: 0, A: 255}},
+		{0, 6, color.NRGBA{R: 0, G: 1, A: 255}},
+		{7, 7, color.NRGBA{R: 1, G: 1, A: 255}},
+
+		// Turned a quarter, the frame's top is on the right and its left
+		// side at the top; flattened, it is 4 pixels high instead of 8.
+		{14, 0, color.NRGBA{R: 0, G: 0, A: 255}},
+		{9, 0, color.NRGBA{R: 0, G: 1, A: 255}},
+		{14, 3, color.NRGBA{R: 1, G: 0, A: 255}},
+		{9, 3, color.NRGBA{R: 1, G: 1, A: 255}},
+		{9, 4, color.NRGBA{}},
+	}
+	for _, test := range tests {
+		if got := picture.NRGBAAt(test.x, test.y); got != test.want {
+			t.Errorf("pixel %d, %d = %v, want %v", test.x, test.y, got, test.want)
+		}
+	}
+}
+
 func TestSpritesInAWindow(t *testing.T) {
 	useAssets(t, map[string][]byte{"dots.png": pngFile(t, 4, 2)})
 	screen, capture := openTestWindow(t, 16, 8)
@@ -119,5 +165,43 @@ func TestSpritesInAWindow(t *testing.T) {
 		if got := picture.NRGBAAt(test.x, test.y); got != test.want {
 			t.Errorf("pixel %d, %d = %v, want %v", test.x, test.y, got, test.want)
 		}
+	}
+}
+
+// A picture made pixel by pixel blends between its pixels with
+// DrawOptions.Smooth, the same picture stays sharp without it, and a change
+// after both were drawn reaches both.
+func TestSmoothImagesInAWindow(t *testing.T) {
+	screen, capture := openTestWindow(t, 16, 4)
+	img := NewImage(2, 1)
+	red, blue, green := Color{R: 255, A: 255}, Color{B: 255, A: 255}, Color{G: 255, A: 255}
+	img.SetPixel(0, 0, red)
+	img.SetPixel(1, 0, blue)
+	draw := func() *image.NRGBA {
+		return capture(func() {
+			screen.Clear(Black)
+			screen.DrawImage(img, 0, 0, DrawOptions{Scale: 4, Smooth: true})
+			screen.DrawImage(img, 8, 0, DrawOptions{Scale: 4})
+		})
+	}
+	picture := draw()
+	if err := takeError(); err != nil {
+		t.Fatal(err)
+	}
+	if p := picture.NRGBAAt(3, 2); p.R == 0 || p.R == 255 || p.B == 0 || p.B == 255 {
+		t.Errorf("a smooth picture has no colors between its pixels: %v", p)
+	}
+	for x, want := range map[int]color.NRGBA{11: {R: 255, A: 255}, 12: {B: 255, A: 255}} {
+		if got := picture.NRGBAAt(x, 2); got != want {
+			t.Errorf("the sharp picture at %d: got %v, want %v", x, got, want)
+		}
+	}
+	img.SetPixel(0, 0, green)
+	picture = draw()
+	if p := picture.NRGBAAt(0, 2); p.G < 200 || p.R > 40 {
+		t.Errorf("the smooth picture didn't take a change: %v", p)
+	}
+	if p := picture.NRGBAAt(8, 2); p.G != 255 || p.R != 0 {
+		t.Errorf("the sharp picture didn't take a change: %v", p)
 	}
 }

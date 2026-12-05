@@ -7,10 +7,15 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -34,6 +39,7 @@ type testProject struct {
 	gameHangs  bool // games run until they are stopped
 	gameFails  bool // games don't start
 	shotsTaken int  // how many of the requested screenshots games save; -1 for all
+	shotState  bool // games save their state beside each screenshot, as golib.SetShotState makes them
 
 	signed    []string // the macOS apps signed, by path
 	signError error    // what signing an app returns
@@ -210,7 +216,11 @@ func (tp *testProject) fakeGame(t *testing.T, run gameRun) (int, bool, error) {
 			if tp.shotsTaken >= 0 && i >= tp.shotsTaken {
 				break
 			}
-			writeFile(t, filepath.Join(shots, "frame-"+strings.Repeat("0", 6-len(frame))+frame+".png"), "a picture")
+			name := "frame-" + strings.Repeat("0", 6-len(frame)) + frame
+			writeFile(t, filepath.Join(shots, name+".png"), shotPicture())
+			if tp.shotState {
+				writeFile(t, filepath.Join(shots, name+".json"), `{"score": 1}`)
+			}
 		}
 	}
 	return tp.gameCode, false, nil
@@ -310,3 +320,15 @@ func zipOf(t *testing.T, files map[string]string) string {
 	}
 	return b.String()
 }
+
+// shotPicture is the screenshot the games of a test project save: 1280 by 720
+// pixels of one color, as a PNG file.
+var shotPicture = sync.OnceValue(func() string {
+	picture := image.NewRGBA(image.Rect(0, 0, 1280, 720))
+	draw.Draw(picture, picture.Bounds(), image.NewUniform(color.RGBA{200, 100, 50, 255}), image.Point{}, draw.Src)
+	var file bytes.Buffer
+	if err := png.Encode(&file, picture); err != nil {
+		panic(err)
+	}
+	return file.String()
+})

@@ -140,6 +140,19 @@ func NewSmoothTexture(pixels []byte, width, height int) Texture {
 	return texture
 }
 
+// NewLinearTexture puts a picture on the graphics card as NewTexture does,
+// but smoothed between its pixels wherever it is drawn larger, with no
+// mipmaps, so that it can change every frame; its edges are clamped, so
+// nothing from the far side bleeds in.
+func NewLinearTexture(pixels []byte, width, height int) Texture {
+	texture := NewTexture(pixels, width, height)
+	if texture.ID != 0 {
+		rl.SetTextureFilter(texture, rl.FilterBilinear)
+		rl.SetTextureWrap(texture, rl.WrapClamp)
+	}
+	return texture
+}
+
 // UpdateTexture replaces every pixel of a texture: pixels are RGBA, one byte
 // a channel, the top row first, as many as the texture has.
 func UpdateTexture(texture Texture, pixels []byte) {
@@ -156,6 +169,52 @@ func UnloadTexture(texture Texture) {
 // tint. A negative source height draws the picture upside down.
 func DrawTexture(texture Texture, source, dest Rectangle, origin Vector2, rotation float32, tint Color) {
 	rl.DrawTexturePro(texture, source, dest, origin, rotation, tint)
+}
+
+// DrawTextureQuad draws the source part of texture into the four-sided shape
+// whose corners are the picture's top-left, bottom-left, bottom-right and
+// top-right ones, colored by tint: a picture leaned or flattened, which
+// DrawTexture's rectangle can't be. A negative source width or height draws
+// the picture mirrored, as in DrawTexture. The corners go around the shape
+// counterclockwise as the screen shows them, or nothing is drawn.
+func DrawTextureQuad(texture Texture, source Rectangle, topLeft, bottomLeft, bottomRight, topRight Vector2, tint Color) {
+	if texture.ID == 0 || texture.Width <= 0 || texture.Height <= 0 {
+		return
+	}
+	u0, u1, v0, v1 := quadTextureCorners(texture, source)
+	rl.SetTexture(texture.ID)
+	rl.Begin(rl.Quads)
+	rl.Color4ub(tint.R, tint.G, tint.B, tint.A)
+	rl.Normal3f(0, 0, 1)
+	rl.TexCoord2f(u0, v0)
+	rl.Vertex2f(topLeft.X, topLeft.Y)
+	rl.TexCoord2f(u0, v1)
+	rl.Vertex2f(bottomLeft.X, bottomLeft.Y)
+	rl.TexCoord2f(u1, v1)
+	rl.Vertex2f(bottomRight.X, bottomRight.Y)
+	rl.TexCoord2f(u1, v0)
+	rl.Vertex2f(topRight.X, topRight.Y)
+	rl.End()
+	rl.SetTexture(0)
+}
+
+// quadTextureCorners returns where in a texture, from 0 to 1, the left,
+// right, top and bottom edges of source are, swapped where source's width or
+// height is negative, as raylib's DrawTexturePro reads them.
+func quadTextureCorners(texture Texture, source Rectangle) (u0, u1, v0, v1 float32) {
+	width, height := float32(texture.Width), float32(texture.Height)
+	flipX := source.Width < 0
+	if flipX {
+		source.Width = -source.Width
+	}
+	if source.Height < 0 {
+		source.Y -= source.Height
+	}
+	u0, u1 = source.X/width, (source.X+source.Width)/width
+	if flipX {
+		u0, u1 = u1, u0
+	}
+	return u0, u1, source.Y / height, (source.Y + source.Height) / height
 }
 
 // NewTarget makes a texture the game can draw into, smoothed when it is
@@ -221,6 +280,33 @@ func BeginBlendPremultiplied() {
 // EndBlend goes back to blending normally.
 func EndBlend() {
 	rl.EndBlendMode()
+	blendNormally()
+}
+
+// keepOpacity is whether normal blending keeps a true opacity in what it
+// draws into: see SetKeepOpacity.
+var keepOpacity bool
+
+// SetKeepOpacity chooses what normal blending leaves in the opacity of the
+// pixels it draws over. raylib's own squares the opacity of a see-through
+// shape drawn over nothing, which no one sees in a window that is opaque
+// anyway. A see-through window shows its pixels over the desktop by their
+// opacity, so with on, normal blending adds opacities up as they are: a
+// shape half see-through over nothing leaves half, and the colors under it
+// multiplied by it, which is what the systems' compositors expect.
+func SetKeepOpacity(on bool) {
+	keepOpacity = on
+	rl.EndBlendMode()
+	blendNormally()
+}
+
+// blendNormally makes normal blending the one SetKeepOpacity chose, after
+// raylib went back to its own.
+func blendNormally() {
+	if keepOpacity {
+		rl.SetBlendFactorsSeparate(glSrcAlpha, glOneMinusSrcAlpha, glOne, glOneMinusSrcAlpha, glFuncAdd, glFuncAdd)
+		rl.BeginBlendMode(rl.BlendCustomSeparate)
+	}
 }
 
 // MakeOpaque sets the opacity of every pixel in rect to 1, leaving its
@@ -233,7 +319,7 @@ func MakeOpaque(rect Rectangle) {
 	rl.SetBlendFactorsSeparate(glZero, glOne, glOne, glOne, glFuncAdd, glFuncAdd)
 	rl.BeginBlendMode(rl.BlendCustomSeparate)
 	DrawRectangle(rect, White)
-	rl.EndBlendMode()
+	EndBlend()
 }
 
 // NewShader compiles a post-processing shader from the source of a fragment

@@ -68,3 +68,16 @@ func AskForPowerfulGraphicsCard() (opened func()) {
 	os.Setenv(name, nvidia)
 	return func() { os.Unsetenv(name) }
 }
+
+// InSystemFullscreen is always false here: see HasSystemFullscreen.
+func InSystemFullscreen() bool {
+	return false
+}
+
+// joinEveryDesktop is nothing here: Windows and Linux leave a window on the
+// desktop it is on.
+func joinEveryDesktop(on bool) {}
+
+// dropWindowShadow is nothing here: Windows and Linux draw no shadow around
+// a window without a frame.
+func dropWindowShadow() {}

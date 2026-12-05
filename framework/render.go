@@ -25,6 +25,7 @@ type renderer struct {
 	shaders       map[*Shader]bool // shaders compiled while this renderer ran
 	over          []overDraw       // what the last Draw drew at the window's resolution
 	pointer       pointerDraw      // the mouse sprite, which the loop sets before present
+	seeThrough    bool             // present leaves the opacity the game drew, for a see-through window
 }
 
 // overDraw is a frame drawn with DrawOptions.FullResolution, waiting to go
@@ -36,6 +37,7 @@ type overDraw struct {
 	source, dest device.Rectangle
 	origin       device.Vector2
 	rotation     float32
+	flatten      float32 // DrawOptions.Flatten; 1 for none
 	tint         Color
 }
 
@@ -170,13 +172,19 @@ func (r *renderer) present(picture *device.Target, fit device.Rectangle, time fl
 	} else {
 		device.BeginFrame()
 	}
-	device.Clear(device.Black) // the bars around a screen that doesn't fill the window
+	if r.seeThrough {
+		device.Clear(device.Blank) // the desktop shows around the screen too
+	} else {
+		device.Clear(device.Black) // the bars around a screen that doesn't fill the window
+	}
 	r.drawThrough(last, source, fit, time)
 	r.drawOver(fit)
 	// The screen keeps the opacity see-through drawing leaves in it, which
 	// drawThrough copies; the window must be opaque, or on macOS the desktop
-	// shows through it.
-	device.MakeOpaque(fit)
+	// shows through it. A game with Config.Transparent wants just that.
+	if !r.seeThrough {
+		device.MakeOpaque(fit)
+	}
 	if picture != nil {
 		device.EndTarget()
 	} else {
@@ -219,7 +227,7 @@ func (r *renderer) drawOver(fit device.Rectangle) {
 		}
 		device.BeginBlendPremultiplied()
 		dest := device.Rectangle{X: fit.X + d.dest.X*scale, Y: fit.Y + d.dest.Y*scale, Width: d.dest.Width * scale, Height: d.dest.Height * scale}
-		device.DrawTexture(d.texture, d.source, dest, device.Vector2{X: d.origin.X * scale, Y: d.origin.Y * scale}, d.rotation, d.tint)
+		drawTurned(d.texture, d.source, dest, device.Vector2{X: d.origin.X * scale, Y: d.origin.Y * scale}, d.rotation, d.flatten, d.tint)
 		device.EndBlend()
 	}
 	r.pointer.draw(fit, scale)

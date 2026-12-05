@@ -19,10 +19,11 @@ Look over a room, wait for the guard to turn its back, run to the next crate, ke
 
 ## Rules
 - Three keys: one in a crate in the entry hall, one on the great hall's gallery, one in a crate by the lift. Each opens one locked door; the way out needs all three found.
-- Three hearts. A guard that reaches you grabs you: a heart less, and you start again at the last checkpoint reached, with the guards back on their rounds. The last heart ends the game; you can try again from the checkpoint.
+- Three hearts. A guard that reaches you grabs you: a heart less, and you start again at the last checkpoint reached, with the guards back on their rounds. The last heart ends the game; you can try again from the checkpoint, now or later from the title, with the hearts full again.
 - Guards see 9 m ahead, 60 degrees either side of where they face, and sense you 1.5 m away whichever way they face; walls, pillars, crates and doors hide you. They chase along the crypt's paths, a little slower than you run, and give up 3.5 s after losing sight of you.
 - The lift waits 2.5 s at each floor and travels 3.76 m in under 3 s; it waits on its way down while anybody stands under it.
-- Checkpoints: the entry hall, the corridor to the great hall, the corridor to the lift hall, the corridor to the exit chamber. Reaching one saves the game.
+- Checkpoints: the entry hall, the corridor to the great hall, the corridor to the lift hall, the corridor to the exit chamber, each out of sight of the guards' rounds, so waiting there is safe. Reaching one saves the game, and so do a grab, a game over and going back to the title from the pause, so carrying on gives back neither a heart nor time.
+- The prompts, in the HUD and every menu, name the gamepad's buttons as it calls them: A, Cross or B for the bottom one, on Xbox, PlayStation and Nintendo gamepads.
 - The best escape time is saved.
 
 ## Screens
@@ -46,4 +47,5 @@ Title (the entry hall, the story and controls, carry on), playing (hearts, keys,
 - Music from `golib.NewTune`: a slow, low drone.
 
 ## Changelog
+- 2026-12-01, from a QA pass: a game over keeps the checkpoint, and the pause's "checkpoints are kept" holds; the last grab no longer grabs twice; quitting and carrying on keeps the hearts and the time lost; Start no longer starts a new game over the saved one on the title; the great hall's checkpoint moved back along its corridor, out of the hall guard's sight; the menus name the gamepad's buttons as the HUD does; the title's camera looks from behind the astronaut at the locked door, clear of the pillars and the text.
 - 0.1.0: first version: the crypt in Blender, three keys and doors, crates, the lift, three guards, checkpoints and hearts, title, pause, game over and win screens.

@@ -66,6 +66,9 @@ const (
 	opMultiply3D
 	opDepthTest
 	opCullFront
+
+	// A 2D command added after the 3D ones, so their numbers stay.
+	opTextureQuad
 )
 
 // The blend modes, for opBlend.
@@ -242,13 +245,26 @@ func DrawTexture(texture Texture, source, dest Rectangle, origin Vector2, rotati
 	putColor(tint)
 }
 
+// DrawTextureQuad draws the source part of texture into the four-sided shape
+// whose corners are the picture's top-left, bottom-left, bottom-right and
+// top-right ones, colored by tint: a picture leaned or flattened, which
+// DrawTexture's rectangle can't be. A negative source width or height draws
+// the picture mirrored, as in DrawTexture.
+func DrawTextureQuad(texture Texture, source Rectangle, topLeft, bottomLeft, bottomRight, topRight Vector2, tint Color) {
+	push(opTextureQuad, float32(texture.ID), float32(texture.Width), float32(texture.Height),
+		source.X, source.Y, source.Width, source.Height,
+		topLeft.X, topLeft.Y, bottomLeft.X, bottomLeft.Y,
+		bottomRight.X, bottomRight.Y, topRight.X, topRight.Y)
+	putColor(tint)
+}
+
 // NewTexture puts a picture on the graphics card: width by height pixels of
 // RGBA, one byte a channel, the top row first.
 func NewTexture(pixels []byte, width, height int) Texture {
 	flush()
 	buffer := js.Global().Get("Uint8Array").New(len(pixels))
 	js.CopyBytesToJS(buffer, pixels)
-	id := js_().Call("newTexture", width, height, buffer, false).Int()
+	id := js_().Call("newTexture", width, height, buffer, 0).Int()
 	return Texture{ID: uint32(id), Width: int32(width), Height: int32(height)}
 }
 
@@ -262,7 +278,19 @@ func NewSmoothTexture(pixels []byte, width, height int) Texture {
 	flush()
 	buffer := js.Global().Get("Uint8Array").New(len(pixels))
 	js.CopyBytesToJS(buffer, pixels)
-	id := js_().Call("newTexture", width, height, buffer, true).Int()
+	id := js_().Call("newTexture", width, height, buffer, 1).Int()
+	return Texture{ID: uint32(id), Width: int32(width), Height: int32(height)}
+}
+
+// NewLinearTexture puts a picture on the graphics card as NewTexture does,
+// but smoothed between its pixels wherever it is drawn larger, with no
+// mipmaps, so that it can change every frame; its edges are clamped, so
+// nothing from the far side bleeds in.
+func NewLinearTexture(pixels []byte, width, height int) Texture {
+	flush()
+	buffer := js.Global().Get("Uint8Array").New(len(pixels))
+	js.CopyBytesToJS(buffer, pixels)
+	id := js_().Call("newTexture", width, height, buffer, 2).Int()
 	return Texture{ID: uint32(id), Width: int32(width), Height: int32(height)}
 }
 
@@ -417,3 +445,7 @@ func SetShaderValues(shader Shader, location int32, values []float32) {
 	push(opShaderValues, float32(shader.ID), float32(location), float32(len(values)),
 		four[0], four[1], four[2], four[3])
 }
+
+// SetKeepOpacity is nothing here: a page's canvas is never see-through, so
+// nobody sees the opacity its drawing leaves.
+func SetKeepOpacity(on bool) {}

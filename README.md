@@ -42,7 +42,7 @@ Then describe the game you want, for example:
 
 > Make a small arena game: I'm a triangle ship that moves with WASD and aims with the mouse. Asteroids split in two when shot. Three lives, score in the corner, and it gets faster every 30 seconds.
 
-In Claude Code, `/make-game <your description>` runs the full game-making playbook.
+In Claude Code, `/make-game <your description>` runs the full game-making playbook, and `/qa-game <game>` tests a game and reports what is wrong with it.
 
 The framework is still small (shapes, text and fonts, sprites, Tiled maps, keyboard, mouse, gamepad, scenes, screen effects, sound effects and music), so for now the agent tells you what is missing instead of faking it.
 
@@ -98,6 +98,7 @@ Type `.\golib` on Windows (PowerShell or cmd) and `./golib` in bash or zsh. `[ga
 - [Tooling internals](docs/tooling.md)
 - [Contributing to GoLib](docs/contributing.md)
 - [How agents make games](docs/ai/making-a-game.md)
+- [How agents test games](docs/ai/qa-a-game.md)
 - [The framework's API, by task](framework/README.md)
 
 ## License

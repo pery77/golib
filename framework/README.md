@@ -25,6 +25,8 @@ For AI agents writing game code with GoLib, and for anyone who wants the whole f
 | Play music | `golib.NewMusic` | [Music](#music) |
 | Go fullscreen, add a CRT look | `golib.SetFullscreen`, `golib.NewShader`, `golib.SetPostProcess` | [Window, fullscreen and screen effects](#window-fullscreen-and-screen-effects) |
 | Open the window as the player left it | `golib.WindowSize`, `golib.SetWindowSize`, `golib.SetMonitor` | [Window, fullscreen and screen effects](#window-fullscreen-and-screen-effects) |
+| Keep the game at an edge of the screen, over other programs | `golib.SetWindowFrame`, `golib.SetWindowOnTop`, `golib.SetWindowPosition`, `golib.WorkArea` | [Window, fullscreen and screen effects](#window-fullscreen-and-screen-effects) |
+| Float panels over the desktop, outside a rectangle | `golib.Config.Transparent`, `golib.SetMouseAreas`, `screen.Clear(golib.Blank)` | [Window, fullscreen and screen effects](#window-fullscreen-and-screen-effects) |
 | Remember high scores, settings and progress | `golib.SaveData`, `golib.LoadData` | [Saving data](#saving-data) |
 | Start in the player's language | `golib.ChooseLanguage`, `golib.SystemLanguages` | [The player's language](#the-players-language) |
 | Show which build the player has | `golib.GameVersion` | [The game's version](#the-games-version) |
@@ -116,6 +118,7 @@ func main() {
 | `Config.PowerfulGraphicsCard` | `false` | Ask for the NVIDIA card of a Windows laptop that has one beside the card built into its processor, which Windows otherwise picks. For a game that needs it, such as one with heavy 3D: it runs down the battery faster. Nothing happens with other cards, such as AMD's, on Linux and macOS and in a browser, and a player who set `SHIM_MCCOMPAT` keeps their choice. `golib shot` asks too, so its pictures come from that card. |
 | `Config.FillWindow` | `false` | The screen takes the window's shape, in a window and in fullscreen, so there are no black bars: `Width` by `Height` is the smallest it gets, and it grows wider or taller at the same scale, 1280 by 800 on a 1920 by 1200 monitor and 1720 by 720 on an ultrawide one. For tools, editors and games whose layout can stretch. Lay the game out from `screen.Width()` and `screen.Height()` in each `Draw`, and keep them for `Update`, which runs first; a camera passed to `screen.SetCamera` takes the screen's size. With `PixelArt` the scale stays whole, and less than one screen pixel is cut at the edges. Ignored when `WindowScale` is positive. `golib shot` takes `Width` by `Height` pictures. |
 | `Config.Antialias` | `false` | Smooth edges on what the game draws: circles, lines, polygons and turned shapes get soft edges instead of steps. GoLib draws the screen at twice its width and height and shrinks it back, blending every four pixels into one, before the post-processing shaders and the window get it, so sizes, cameras, text and shaders work as they do without it, and `golib shot` pictures show it. Text in a font from a file is drawn twice as large too, so it stays sharp in a window larger than the screen. It costs four times the pixels to draw, which a 2D game hardly notices. For games drawn with shapes; ignored with `PixelArt`, whose steps are its look. |
+| `Config.Transparent` | `false` | A see-through window: where the game leaves the screen clear, with `screen.Clear(golib.Blank)`, the desktop and the programs under the window show, and what it draws half see-through lets them show through by as much. For a game that floats panels over the desktop: `SetMouseAreas` lets the mouse through the clear parts, and `SetWindowFrame(false)` takes away the frame that would stay around them. A window is made so when it opens. In fullscreen the game is opaque, on black. `golib shot` pictures keep the opacity. Ignored in a browser. |
 
 ## Time
 
@@ -497,12 +500,14 @@ A sprite is a picture from the game's assets folder, made of frames of one size:
 | `DrawOptions` field | Default | Meaning |
 | --- | --- | --- |
 | `DrawOptions.Scale` | 1 | Size, as a multiple of the frame's own. |
+| `DrawOptions.ScaleX`, `DrawOptions.ScaleY` | 1, 1 | Stretch the frame along its own width and height, on top of `Scale`, before `Rotation` turns it: `ScaleX: 2` is twice as wide, and a ball squashed as it lands is `ScaleX: 1.3, ScaleY: 0.7`. Mirror with `FlipX` and `FlipY`, not with negative numbers. |
 | `DrawOptions.FlipX` | `false` | Mirror left to right: a character facing the other way. |
 | `DrawOptions.FlipY` | `false` | Mirror top to bottom. |
 | `DrawOptions.Rotation` | 0 | Degrees, clockwise, around the origin. |
 | `DrawOptions.OriginX`, `DrawOptions.OriginY` | 0, 0 | The point of the frame, in its own pixels from its top-left corner, that goes at x, y and that `Rotation` turns around. The middle of a 32 by 32 frame is 16, 16. |
+| `DrawOptions.Flatten` | 1 | Squash what is drawn down the screen, around its origin, after `Rotation` has turned it: 0.75 draws a turned frame as something lying on ground seen from a tilted camera, which `ScaleY` can't, since it squashes the frame before it turns. Sprite stacking draws each slice of an object this way, one over another, a pixel higher each. Above 0. |
 | `DrawOptions.Tint` | `White` | Multiplies the frame's colors; its `A` makes the frame see-through: `golib.Color{R: 255, G: 255, B: 255, A: 128}` is half. |
-| `DrawOptions.Smooth` | `false` | Filter a sprite with bilinear sampling and mipmaps, with positions between pixels. For painted backgrounds and rendered icons. Keeps the current draw order, camera, blending and post-processing; pixel-art draws of the same sprite keep their sharp sampling. Applies to `DrawSprite`; `DrawImage` keeps its pixel sampling. |
+| `DrawOptions.Smooth` | `false` | Filter a sprite with bilinear sampling and mipmaps, with positions between pixels. For painted backgrounds and rendered icons. Keeps the current draw order, camera, blending and post-processing; pixel-art draws of the same sprite keep their sharp sampling. On `DrawImage`, bilinear only, with no mipmaps, so a picture that changes every frame stays cheap: see [Pictures made pixel by pixel](#pictures-made-pixel-by-pixel). |
 | `DrawOptions.FullResolution` | `false` | Draw the frame at the window's own resolution, smoothed, instead of in the screen's pixels: for a picture with more detail than the screen has room for, such as a studio's logo or art painted at high resolution, in a game whose small screen the window enlarges. See below. |
 
 An `Animation` is a list of frames, each shown for a while. It keeps no time of its own: keep the seconds it has played in the game's state, add `dt` in `Update`, and ask which frame to draw.
@@ -600,7 +605,7 @@ func (g *game) Draw(screen *golib.Screen) {
 ```
 
 - Changing pixels is plain Go, and cheap: the picture goes to the graphics card once, at the next `DrawImage` after it changed, however many pixels changed. Setting a pixel to the color it has isn't a change.
-- It is drawn without smoothing, at whole pixels, so its pixels stay square and sharp at any scale, as a sprite's do.
+- It is drawn without smoothing, at whole pixels, so its pixels stay square and sharp at any scale, as a sprite's do. With `DrawOptions{Smooth: true}` it is blended between its pixels instead, each pixel's color at its middle, and x and y keep their fractions: a coarse picture that stands for something smooth, such as fog of war or a heat map, drawn large. A see-through pixel blends its color too, so give one beside opaque ones their color, or the edge between them darkens. The same picture can be drawn both ways.
 - A size below 1 or above 4096 stops `Run` with an error the first time the picture is drawn.
 - Make pictures once, as package variables or in the game's state, as sprites are: each stays on the graphics card until `Run` ends.
 
@@ -1760,7 +1765,7 @@ if input.KeyPressed(golib.KeyF11) || altEnter {
 }
 ```
 
-For a game's graphics settings, the window's monitor, size and frame rate, and a link to open, such as a contact in an About screen. Like `SetFullscreen`, what a game asks for is applied at the start of the next frame. `SetMonitor` and `SetWindowSize` called before `Run` apply from the first frame, so a game that kept the player's window opens it as they left it (see `WindowSize`).
+For a game's graphics settings, the window's monitor, size and frame rate, and a link to open, such as a contact in an About screen. Like `SetFullscreen`, what a game asks for is applied at the start of the next frame. `SetMonitor`, `SetWindowSize`, `SetWindowPosition`, `SetWindowFrame` and `SetWindowOnTop` called before `Run` apply from the first frame, so a game that kept the player's window opens it as they left it (see `WindowSize`).
 
 | Name | What it does |
 | --- | --- |
@@ -1775,6 +1780,11 @@ For a game's graphics settings, the window's monitor, size and frame rate, and a
 | `SetMonitor` | `SetMonitor(i int)`: moves the window to monitor `i`: in a window, centered on it at its size; in fullscreen, covering it. On macOS, a game in fullscreen leaves it, moves, and enters it again. An index no monitor has is ignored, and so is the call in a browser. |
 | `SetWindowSize` | `SetWindowSize(width, height int)`: makes the window's drawing area that many pixels, centered on its monitor and no larger than it; in fullscreen, the size it comes back to. The screen keeps its size, and `Run` scales it to fit, unless `Config.WindowScale` makes it this size divided by the scale (the way to offer resolutions) or `Config.FillWindow` gives it the window's shape. The system may make the window smaller, to fit it between its menu bar, taskbar or Dock and the title bar (a 1440-high window on a 2560 by 1440 Mac gets 1296), and with `PixelArt` on a screen of fixed size the screen then drops a whole size, with black borders: offer sizes up to about four fifths of the monitor, as `Run`'s first window is. Ignored in a browser, where the canvas follows the page. |
 | `WindowSize` | `WindowSize() (width, height int)`: the window's drawing area, in the units `SetWindowSize` takes, as `Run` saw it at the start of the last frame. In fullscreen, the size the window had before, which it comes back to; a minimized window keeps the size it had. 0, 0 before `Run` opens the window and under `golib shot`; it keeps its last value after `Run` returns, for a game to save the window when it closes. The canvas's size in a browser. |
+| `SetWindowPosition` | `SetWindowPosition(x, y int)`: puts the window's top-left corner x, y pixels from the top-left corner of its monitor, in the units `SetWindowSize` takes. `SetWindowSize` centers the window, so a game that wants a size and a place asks for both, in any order: the size comes first. In fullscreen it waits until the game leaves it. Ignored in a browser and under `golib shot`. |
+| `WorkArea` | `WorkArea() (x, y, width, height int)`: the part of the window's monitor that the system leaves free for windows, without the menu bar and the Dock on macOS or the taskbar on Windows, as `Run` last looked, once a second: its corner, counted from the monitor's, and its size. The whole monitor on Linux, the canvas in a browser, all zeros before `Run` opens the window, under `golib shot` and in tests. It changes when the player moves or hides the Dock or the taskbar, and on macOS when the game leaves fullscreen, which has neither: a game that placed its window by it places it again when it changes. |
+| `SetWindowFrame` | `SetWindowFrame(on bool)`: takes away the title bar and the edges the system draws around the window, or brings them back. Without them the player can't move, resize or close the window with the mouse: the game places it and offers a way to quit or to get the frame back. Fullscreen has no frame either way. Ignored in a browser and under `golib shot`. |
+| `SetWindowOnTop` | `SetWindowOnTop(on bool)`: keeps the window over other programs' windows, also while the player works in them, or lets them cover it again. The game goes on updating there, unless `Config.PauseUnfocused`. On macOS the window also follows the player from one desktop to the next; another program's fullscreen still covers it. Ignored in a browser and under `golib shot`. |
+| `SetMouseAreas` | `SetMouseAreas(areas ...Rectangle)`: the parts of the screen that take the mouse, in screen pixels; over the rest of the window, clicks, the wheel and the pointer go through to the program under it. For a game with `Config.Transparent`: its areas are the panels it draws. Call it whenever they change, every update if that is simpler; with no areas, the whole window takes the mouse, as before the first call. `Input.MousePosition` goes on reporting the pointer while the mouse goes through, so a game sees it come near a panel; presses and the wheel only where an area is. A button that went down over an area keeps the mouse until released. The whole window takes the mouse in fullscreen and while `SetMouseLocked` holds the pointer. Ignored in a browser, under `golib shot`, and on Linux, where the whole window takes the mouse. |
 | `SetFrameRate` | `SetFrameRate(fps int)`: draws that many frames a second at most, from 15 to 360; a game starts at 60. Updates stay at 60 a second of game time: at 30 every frame runs two, above 60 some frames run none and draw the same state again. Each frame waits for the monitor to refresh (V-Sync), so the picture never tears, and a cap above the monitor's refresh rate draws no faster than it. |
 | `FPS` | `FPS() int`: the frames `Run` drew in the last second, for a game to show. 0 under `golib shot`, in tests and in the game's first second. |
 | `OpenURL` | `OpenURL(url string) error`: opens a web page, in the browser, or a mail to write, for a `mailto:` link. Only links that start with `https://`, `http://` or `mailto:`, with no spaces or quotes, open; any other is an error, so a game can't run anything else by mistake. Nothing opens under `golib shot` and in tests. |
@@ -1785,6 +1795,68 @@ For a game's graphics settings, the window's monitor, size and frame rate, and a
 golib.SetMonitor((golib.CurrentMonitor() + 1) % max(1, len(golib.Monitors())))
 golib.SetWindowSize(1280, 720)
 golib.SetFrameRate(30)
+```
+
+```go
+// A game that sits along the bottom of the screen while the player uses
+// other programs, as an idle game does: no frame, over their windows, as
+// wide as the screen and above the taskbar or the Dock. With
+// Config.WindowScale or Config.FillWindow the screen takes that shape.
+type game struct {
+	docked bool
+	area   [4]int // the WorkArea the window was placed in
+}
+
+func (g *game) dock(on bool) {
+	g.docked = on
+	golib.SetWindowFrame(!on)
+	golib.SetWindowOnTop(on)
+	if !on {
+		golib.SetWindowSize(1280, 720)
+		return
+	}
+	x, y, width, height := golib.WorkArea()
+	g.area = [4]int{x, y, width, height}
+	golib.SetWindowSize(width, 120)
+	golib.SetWindowPosition(x, y+height-120)
+}
+
+func (g *game) Update(input *golib.Input, dt float32) {
+	// The free part of the monitor changes: place the window again.
+	if x, y, width, height := golib.WorkArea(); g.docked && g.area != [4]int{x, y, width, height} {
+		g.dock(true)
+	}
+	// ...
+}
+```
+
+```go
+// Panels that float over the desktop: a see-through window, a clear screen,
+// and the mouse taken only over what the game draws. examples/floating is
+// the whole game.
+func main() {
+	golib.SetWindowFrame(false)
+	golib.SetWindowOnTop(true)
+	golib.Run(newGame(), golib.Config{Title: "My game", WindowScale: 1, Transparent: true})
+}
+
+func (g *game) Update(input *golib.Input, dt float32) {
+	x, y := input.MousePosition() // reported over the clear parts too
+	g.balloonOpen = g.button.Contains(x, y) || g.balloonOpen && g.balloon.Contains(x, y)
+	areas := []golib.Rectangle{g.strip}
+	if g.balloonOpen {
+		areas = append(areas, g.balloon)
+	}
+	golib.SetMouseAreas(areas...) // the rest of the window lets the mouse through
+}
+
+func (g *game) Draw(screen *golib.Screen) {
+	screen.Clear(golib.Blank) // the desktop shows where nothing is drawn
+	screen.DrawRectangle(g.strip, golib.DarkGray)
+	if g.balloonOpen {
+		screen.DrawRectangle(g.balloon, golib.RayWhite)
+	}
+}
 ```
 
 ```go
@@ -1999,6 +2071,7 @@ if err := golib.SaveData("progress", s.progress); err != nil {
 
 - **Where it goes:** a `golib dist` build saves in the player's settings folder, in `GoLib games/<game>` (`%AppData%\GoLib games\<game>` on Windows), where `<game>` is the game's folder name, or `game.json`'s `fileName` when it gives one; a debug build saves in `build/<game>/save/`, next to its executable, which `golib clean` deletes.
 - **Under `golib shot` and in tests, nothing is written:** data lives in memory while the program runs, so every shot and every test program starts with nothing saved. Tests of one game share their data, so a test that needs nothing saved calls `DeleteData` first, and a test can call `SaveData` to start from saved progress. `golib shot --save <file.json>` does the same for a screenshot, so a shot can open on level 8 (see [docs/tooling.md](../docs/tooling.md#screenshots)).
+- **A crash is kept there too:** when a game panics, `Run` writes `crash.txt` in the folder where `SaveData` saves: the panic, its whole stack trace, when it happened, the game's version and the system. The message box that shows the crash says where the file is, so a player can send it to the game's author. Each crash replaces the one before, and nothing is written under `golib shot`, in tests or in a browser. The game does nothing for it.
 - Save when something worth keeping changes, such as a finished level or a changed setting, not in every update.
 - Names are lowercase letters, digits, `-` and `_`. Keep the data small: settings, scores and how far the player got, not whole worlds.
 - A failed save or load returns an error: tell the player, and carry on playing.
@@ -2134,6 +2207,45 @@ func TestJumpOnlyFromTheGround(t *testing.T) {
 - `Sound.Play` and `Music.Play` play nothing in tests; `Sound.Play` still reads a sound file, so a test that plays it checks the file.
 - In 3D, `Vector3`, `Rotation`, `Transform`, `Camera3D` (`ToScreen`, `Ray`, `Orbit`, `Look`, `Follow`, `AvoidWalls`, `Direction`, `Update`), a model's `Err`, `Bounds`, `Markers`, `Animations`, `AnimationLength` and `Bones`, an `Animator` (`Play`, `Update`, `Playing`, `Time`, `Bone`, `Moved`), and a `PhysicsWorld` with its `CharacterController`s, `NavMesh` and rigid bodies (with the native library `golib setup` downloads, which `golib test` finds) work in tests: check which way a key moves a character on the screen, that a level's markers are where they should be, as `examples/hopper/level_test.go` does, that a jump plays the jump, that a wall stops the player, and that every key can be reached, as `examples/crypt`'s tests do.
 - `Run` and `Screen` need a window: check drawing with `golib shot` instead.
+
+### Playing a game in a test
+
+When the rules live in the scenes, or a test must check what keys, clicks and windows do, play the game with `NewPlaythrough`: it runs `Update` update by update, with no window, with input written as `golib shot --input` takes it (see [docs/tooling.md](../docs/tooling.md#screenshots)), as `examples/platformer/scenes_test.go` does:
+
+```go
+play := golib.NewPlaythrough(newTitleScene())
+play.Play("Enter@1")          // @1 is the next update to run
+play.Run(2)
+level := play.Scene().(*playScene)
+play.Play("Right@1-60 Space@30")
+play.Run(60)                  // a second
+if level.world.player.x <= startX {
+	t.Error("Right didn't move the player")
+}
+```
+
+| Name | What it does |
+| --- | --- |
+| `NewPlaythrough` | `NewPlaythrough(game Game) *Playthrough`: starts playing `game`, which takes its first update at the next `Run`. `PlayingWithGamepad` and `PlayingWithTouch` start false, and `Now` reads 1/60 of a second later for every update, as under `golib shot`. |
+| `Playthrough` | A game played in a test. It changes GoLib's state for the whole test program: tests that use one don't run in parallel. |
+| `Playthrough.Play` | `Play(script string) error`: adds input, such as `"Enter@1 Right@10-70 Mouse@80:640,360 MouseLeft@81 GamepadA@90 Touch@95:200,600 Type@99:Ana"`, whose update numbers count from the next update to run, so a test looks at the game and then decides what to press. What an earlier script holds down stays down. A mistake in the script is an error, and nothing is added. |
+| `Playthrough.Run` | `Run(updates int) error`: runs that many updates, each with dt 1/60 and the script's input, fewer when the game calls `Quit`. `SwitchScene` moves it to the next scene. Returns the first error GoLib reports, such as `SwitchScene(nil)`. |
+| `Playthrough.RunUntil` | `RunUntil(done func() bool, max int) (bool, error)`: runs updates one at a time until `done` reports true after one, at most `max`, and says whether it did: wait for a scene, a grab or a game over without counting updates. |
+| `Playthrough.Script` | `Script() string`: everything played and queued so far as one script, its updates counted from the first, which `golib shot --input` plays the same way: print it when a test finds a bug, and the shot of that run is one command, `--input @file` for a long one. |
+| `Playthrough.Scene` | `Scene() Game`: the scene it is in, to type-assert and read its state. |
+| `Playthrough.Updates` | `Updates() int`: how many updates have run. |
+| `Playthrough.Quit` | `Quit() bool`: whether the game called `Quit`; `Run` runs nothing after it. |
+| `Playthrough.LastInput` | `LastInput() *Input`: the input the last update got, to check a script. |
+
+`PlayingWithGamepad` and `PlayingWithTouch` follow the script as they follow a player: true from the update a gamepad, or a finger, is used, until a key or the mouse is. That differs from `golib shot`, where a script with any gamepad or finger in it plays with it from the first frame: a test and a shot of the same script may show different prompts before the first gamepad item. `GamepadName@N:NAME` in a script names the gamepad, for its type's prompts. Random numbers go on from where they are: call `SetRandomSeed` first. `Draw` doesn't run, so what a game changes only in `Draw`, such as a camera moved there, can't be checked in a playthrough: move it in `Update`, or check it with `golib shot`.
+
+### The game's state beside its screenshots
+
+`SetShotState` makes `golib shot` write, beside each picture, `frame-000060.json`: what the game says its state is after that update. A test, the user or an agent reads the score, the level and which window is open from it instead of guessing them from pixels. `examples/platformer/state.go` is an example.
+
+| Name | What it does |
+| --- | --- |
+| `SetShotState` | `SetShotState(state func(scene Game) any)`: call it before `Run`. `state` gets the scene the game is in and returns a value for `encoding/json`: a map, or a struct with exported fields, since unexported ones are left out. It runs only for the frames `golib shot` saves, never when the game is played. A value JSON can't hold, such as a function, stops the shot with an error that names the frame. `nil` stops it. `golib shot --web` writes no state. |
 
 ## Using raylib directly
 

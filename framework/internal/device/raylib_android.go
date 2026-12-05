@@ -589,6 +589,18 @@ func HasSystemFullscreen() bool {
 // SetSystemFullscreen does nothing: see HasSystemFullscreen.
 func SetSystemFullscreen(on bool) {}
 
+// InSystemFullscreen is false: no system slides a phone's screen into or out
+// of fullscreen while golib waits.
+func InSystemFullscreen() bool {
+	return false
+}
+
+// joinEveryDesktop is nothing here: a phone has no desktops.
+func joinEveryDesktop(on bool) {}
+
+// dropWindowShadow is nothing here: a phone's screen has no window shadow.
+func dropWindowShadow() {}
+
 // SetAppIcon is nothing here: the APK carries the icon.
 func SetAppIcon(png []byte) {}
 

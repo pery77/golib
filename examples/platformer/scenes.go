@@ -109,9 +109,15 @@ type playScene struct {
 	camera *golib.Camera // follows the player, inside the level
 }
 
+// skyAbove is how far above the level's top, in pixels, the camera may look:
+// enough for the hero's whole frame at the top of its highest jump.
+const skyAbove = 44
+
 func newPlayScene() *playScene {
 	s := &playScene{world: newWorld(), clouds: newClouds(), camera: golib.NewCamera(screenWidth, screenHeight)}
-	s.camera.Bounds = golib.Rectangle{Width: s.world.width, Height: s.world.height}
+	// The camera stays inside the level, and may rise above its top, where
+	// there is only sky: a jump from the highest ledge goes that high.
+	s.camera.Bounds = golib.Rectangle{Y: -skyAbove, Width: s.world.width, Height: s.world.height + skyAbove}
 	s.camera.Target = s.world.player.bounds().Center()
 	s.camera.Snap() // ready to draw before the first update
 	return s
@@ -150,13 +156,15 @@ func (s *playScene) Update(input *golib.Input, dt float32) {
 	}
 }
 
-// Draw draws the world, then the count of chests over it. It reads the state
-// and never changes it.
+// Draw draws the world, then the count of chests and how to pause over it.
+// It reads the state and never changes it.
 func (s *playScene) Draw(screen *golib.Screen) {
-	drawWorld(screen, &s.world, s.clouds, s.camera)
-	chests := fmt.Sprintf("Chests: %d/%d", s.world.chestsOpened(), len(s.world.chests))
-	drawShadowed(screen, chests, 4, 4, 10)
-	const hint = "Esc: pause"
+	s.drawLevel(screen)
+	// The hint names the button of what the player plays with.
+	hint := "Esc: pause"
+	if golib.PlayingWithGamepad() {
+		hint = "Start: pause"
+	}
 	drawShadowed(screen, hint, screenWidth-4, 4, 10, golib.TextOptions{Align: golib.AlignRight})
 	if !golib.WindowFocused() {
 		// Config.PauseUnfocused stops the updates meanwhile, so say so:
@@ -164,6 +172,14 @@ func (s *playScene) Draw(screen *golib.Screen) {
 		drawShadowed(screen, "Paused: click the window to carry on", screenWidth/2, screenHeight-14, 10,
 			golib.TextOptions{Align: golib.AlignCenter})
 	}
+}
+
+// drawLevel draws the world and the count of chests, which the pause and won
+// screens show under their messages, without the play scene's hints.
+func (s *playScene) drawLevel(screen *golib.Screen) {
+	drawWorld(screen, &s.world, s.clouds, s.camera)
+	chests := fmt.Sprintf("Chests: %d/%d", s.world.chestsOpened(), len(s.world.chests))
+	drawShadowed(screen, chests, 4, 4, 10)
 }
 
 // pauseScene freezes a play scene and shows a message over it. Resuming
@@ -183,7 +199,7 @@ func (s *pauseScene) Update(input *golib.Input, dt float32) {
 }
 
 func (s *pauseScene) Draw(screen *golib.Screen) {
-	s.paused.Draw(screen)
+	s.paused.drawLevel(screen)
 	drawMessage(screen, "Paused", "Esc or Start to resume", "Q or B to quit to the title")
 }
 
@@ -202,7 +218,7 @@ func (s *wonScene) Update(input *golib.Input, dt float32) {
 }
 
 func (s *wonScene) Draw(screen *golib.Screen) {
-	s.finished.Draw(screen)
+	s.finished.drawLevel(screen)
 	drawMessage(screen, "You win!", "Enter or A to play again", "Esc or B for the title")
 }
 

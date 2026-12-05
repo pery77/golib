@@ -3,11 +3,15 @@ package main
 import (
 	"bytes"
 	"debug/pe"
+	"image"
+	"image/color"
+	"image/draw"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -392,7 +396,7 @@ func TestShotFailures(t *testing.T) {
 	}{
 		{"missing screenshot", func(tp *testProject) { tp.shotsTaken = 1 }, "[ok]   frame 1: build/rocks/shots/frame-000001.png\n[fail] frame 2: no screenshot was saved\n"},
 		{"failing game", func(tp *testProject) { tp.gameCode = 2 }, "[fail] rocks exited with code 2 (see its output above)\n[ok]   frame 1"},
-		{"game that never ends", func(tp *testProject) { tp.gameHangs = true; tp.shotsTaken = 0 }, "[fail] rocks didn't finish within 120 seconds and was stopped (does Update or Draw loop forever?)\n[fail] frame 1: no screenshot was saved\n"},
+		{"game that never ends", func(tp *testProject) { tp.gameHangs = true; tp.shotsTaken = 0 }, "[fail] rocks didn't finish within 120 seconds and was stopped (does Update or Draw loop forever? A long run may need --timeout)\n[fail] frame 1: no screenshot was saved\n"},
 		{"game that doesn't start", func(tp *testProject) { tp.gameFails = true }, "[fail] cannot start build/rocks/rocks.exe: file not found\n"},
 	}
 	for _, tt := range tests {
@@ -1008,5 +1012,163 @@ func TestGameVersionInEveryBuild(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestShotSheet checks shot --sheet, which joins the screenshots into contact
+// sheets of twelve, shrunk and labeled.
+func TestShotSheet(t *testing.T) {
+	tp := newTestProject(t, "windows", "rocks")
+	frames := []string{"rocks", "--sheet"}
+	for frame := 1; frame <= 14; frame++ {
+		frames = append(frames, strconv.Itoa(frame))
+	}
+	if code := tp.c.shot(frames); code != 0 {
+		t.Fatalf("exit code %d, output:\n%s%s", code, tp.stdout.String(), tp.stderr.String())
+	}
+	for _, want := range []string{
+		"[ok]   sheet of frames 1 to 12: build/rocks/shots/sheet-1.png\n",
+		"[ok]   sheet of frames 13 to 14: build/rocks/shots/sheet-2.png\n",
+	} {
+		if !strings.Contains(tp.stdout.String(), want) {
+			t.Errorf("output:\n%s\nwant a line:\n%s", tp.stdout.String(), want)
+		}
+	}
+	// The game's pictures are 1280 by 720: a cell is 640 by 360, with 4 between.
+	sheet, err := loadPNG(tp.c.path("build", "rocks", "shots", "sheet-1.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size := sheet.Bounds().Size(); size != image.Pt(3*640+2*4, 4*(360+21)+3*4) {
+		t.Errorf("sheet-1.png is %v, want 3 cells by 4", size)
+	}
+	// The picture keeps its corner; the label's strip under it is black.
+	if r, g, b, _ := sheet.At(0, 0).RGBA(); r>>8 != 200 || g>>8 != 100 || b>>8 != 50 {
+		t.Errorf("the picture's corner is %d, %d, %d, want the screenshot's", r>>8, g>>8, b>>8)
+	}
+	if r, g, b, _ := sheet.At(600, 362).RGBA(); r != 0 || g != 0 || b != 0 {
+		t.Errorf("the label's strip is %d, %d, %d, want black", r>>8, g>>8, b>>8)
+	}
+	if r, g, b, _ := sheet.At(600, 300).RGBA(); r>>8 != 200 || g>>8 != 100 || b>>8 != 50 {
+		t.Errorf("a cell's pixel is %d, %d, %d, want the screenshot's 200, 100, 50", r>>8, g>>8, b>>8)
+	}
+	sheet, err = loadPNG(tp.c.path("build", "rocks", "shots", "sheet-2.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size := sheet.Bounds().Size(); size != image.Pt(2*640+4, 360+21) {
+		t.Errorf("sheet-2.png is %v, want 2 cells in a row", size)
+	}
+
+	// With no screenshot to join, it says so.
+	tp = newTestProject(t, "windows", "rocks")
+	tp.shotsTaken = 0
+	if code := tp.c.shot([]string{"--sheet"}); code != 1 {
+		t.Errorf("no screenshots: exit code %d, want 1", code)
+	}
+	if want := "[fail] sheet: there are no screenshots to put on one\n"; !strings.Contains(tp.stdout.String(), want) {
+		t.Errorf("no screenshots, output:\n%s\nwant a line:\n%s", tp.stdout.String(), want)
+	}
+}
+
+// TestShotCrop checks shot --crop, which saves the same part of each
+// screenshot enlarged, and the line that says a frame has the game's state.
+func TestShotCrop(t *testing.T) {
+	tp := newTestProject(t, "windows", "rocks")
+	tp.shotState = true
+	if code := tp.c.shot([]string{"rocks", "--crop", "100,50,240,100", "--scale=2"}); code != 0 {
+		t.Fatalf("exit code %d, output:\n%s%s", code, tp.stdout.String(), tp.stderr.String())
+	}
+	// The pictures are 1280 by 720 whatever --scale says, in this fake game: the
+	// part is 480 by 200 of them at scale 2, enlarged twice to about 960 wide.
+	if want := "[ok]   frame 60: build/rocks/shots/frame-000060.png, with the game's state in frame-000060.json\n"; !strings.Contains(tp.stdout.String(), want) {
+		t.Errorf("output:\n%s\nwant a line:\n%s", tp.stdout.String(), want)
+	}
+	if want := "[ok]   crop of frame 60, enlarged 2 times: build/rocks/shots/frame-000060-crop.png\n"; !strings.Contains(tp.stdout.String(), want) {
+		t.Errorf("output:\n%s\nwant a line:\n%s", tp.stdout.String(), want)
+	}
+	crop, err := loadPNG(tp.c.path("build", "rocks", "shots", "frame-000060-crop.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size := crop.Bounds().Size(); size != image.Pt(960, 400) {
+		t.Errorf("the crop is %v, want 960x400", size)
+	}
+
+	for _, bad := range []string{"1,2,3", "a,b,c,d", "0,0,0,10", "-1,0,10,10"} {
+		tp := newTestProject(t, "windows", "rocks")
+		if code := tp.c.shot([]string{"rocks", "--crop", bad}); code != 2 {
+			t.Errorf("--crop %s: exit code %d, want 2", bad, code)
+		}
+	}
+	tp = newTestProject(t, "windows", "rocks")
+	if code := tp.c.shot([]string{"rocks", "--crop", "2000,0,10,10"}); code != 1 {
+		t.Errorf("a crop outside the picture: exit code %d, want 1", code)
+	}
+}
+
+// TestShotCompare checks shot --compare, which compares the desktop's
+// screenshots with the web's, and shot --input @file.
+func TestShotCompare(t *testing.T) {
+	tp := newTestProject(t, "windows", "rocks")
+	web := tp.c.path("build", "rocks", "shots-web")
+	writeFile(t, filepath.Join(web, "frame-000060.png"), shotPicture())
+	other := image.NewRGBA(image.Rect(0, 0, 1280, 720))
+	draw.Draw(other, other.Bounds(), image.NewUniform(color.RGBA{200, 100, 50, 255}), image.Point{}, draw.Src)
+	draw.Draw(other, image.Rect(0, 0, 10, 10), image.NewUniform(color.RGBA{0, 0, 0, 255}), image.Point{}, draw.Src)
+	if err := savePNG(filepath.Join(web, "frame-000090.png"), other); err != nil {
+		t.Fatal(err)
+	}
+	script := tp.c.path("build", "rocks", "script.txt")
+	writeFile(t, script, "Enter@1\nRight@10-20\n")
+	if code := tp.c.shot([]string{"rocks", "60", "90", "120", "--compare", "--input", "@" + script}); code != 1 {
+		t.Errorf("exit code %d, want 1 for the frame with nothing to compare with", code)
+	}
+	for _, want := range []string{
+		"playing Enter@1 Right@10-20\n",
+		"[ok]   frame 60: the same pixels as build/rocks/shots-web/frame-000060.png\n",
+		"[warn] frame 90: 100 of 921600 pixels differ from build/rocks/shots-web/frame-000090.png (0.01%), in red in build/rocks/shots/frame-000090-diff.png\n",
+		"[fail] compare: there is no build/rocks/shots-web/frame-000120.png to compare frame 120 with: take it first\n",
+	} {
+		if !strings.Contains(tp.stdout.String(), want) {
+			t.Errorf("output:\n%s\nwant a line:\n%s", tp.stdout.String(), want)
+		}
+	}
+	if !isFile(tp.c.path("build", "rocks", "shots", "frame-000090-diff.png")) || isFile(tp.c.path("build", "rocks", "shots", "frame-000060-diff.png")) {
+		t.Error("want a diff picture for frame 90 only")
+	}
+	tp = newTestProject(t, "windows", "rocks")
+	if code := tp.c.shot([]string{"rocks", "--input", "@no-such-file.txt"}); code != 2 {
+		t.Errorf("a script file that isn't there: exit code %d, want 2", code)
+	}
+}
+
+// TestShotOutAndTimeout checks shot --out, which saves in a folder of its own
+// and leaves its other files there, and shot --timeout.
+func TestShotOutAndTimeout(t *testing.T) {
+	tp := newTestProject(t, "windows", "rocks")
+	out := tp.c.path("build", "rocks", "qa", "menu")
+	writeFile(t, filepath.Join(out, "notes.md"), "mine")
+	writeFile(t, filepath.Join(out, "frame-000001.png"), "an old picture")
+	if code := tp.c.shot([]string{"rocks", "30", "--out", out, "--timeout=600"}); code != 0 {
+		t.Fatalf("exit code %d, output:\n%s%s", code, tp.stdout.String(), tp.stderr.String())
+	}
+	if want := "[ok]   frame 30: build/rocks/qa/menu/frame-000030.png\n"; !strings.Contains(tp.stdout.String(), want) {
+		t.Errorf("output:\n%s\nwant a line:\n%s", tp.stdout.String(), want)
+	}
+	if got := tp.c.lookupEnv(tp.games[0].env, "GOLIB_SHOT_DIR"); got != out {
+		t.Errorf("GOLIB_SHOT_DIR = %q, want %q", got, out)
+	}
+	if tp.games[0].timeout != 600*time.Second {
+		t.Errorf("the game may run %v, want 10 minutes", tp.games[0].timeout)
+	}
+	if !isFile(filepath.Join(out, "notes.md")) || isFile(filepath.Join(out, "frame-000001.png")) {
+		t.Error("--out's folder lost a file of its own, or kept an old screenshot")
+	}
+	for _, bad := range [][]string{{"--out", ""}, {"--timeout", "0"}, {"--timeout", "9999"}, {"--timeout", "soon"}} {
+		tp := newTestProject(t, "windows", "rocks")
+		if code := tp.c.shot(append([]string{"rocks"}, bad...)); code != 2 {
+			t.Errorf("%q: exit code %d, want 2", bad, code)
+		}
 	}
 }

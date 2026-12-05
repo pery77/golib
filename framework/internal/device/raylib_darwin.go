@@ -45,14 +45,53 @@ var (
 	selDataWithBytesLength     = objc.RegisterName("dataWithBytes:length:")
 	selAlloc                   = objc.RegisterName("alloc")
 	selInitWithData            = objc.RegisterName("initWithData:")
+	selScreen                  = objc.RegisterName("screen")
+	selPresentationOptions     = objc.RegisterName("presentationOptions")
+	selMouseLocation           = objc.RegisterName("mouseLocation")
+	selContentRectForFrameRect = objc.RegisterName("contentRectForFrameRect:")
+	selSetHasShadow            = objc.RegisterName("setHasShadow:")
+	selVisibleFrame            = objc.RegisterName("visibleFrame")
+	selCollectionBehavior      = objc.RegisterName("collectionBehavior")
+	selSetCollectionBehavior   = objc.RegisterName("setCollectionBehavior:")
 )
 
 // nsWindowStyleMaskFullScreen is the bit of an NSWindow's styleMask that is
 // on while the window is in macOS's fullscreen.
 const nsWindowStyleMaskFullScreen = 1 << 14
 
+// nsWindowCollectionBehaviorCanJoinAllSpaces is the bit of an NSWindow's
+// collectionBehavior that shows the window on every desktop (space).
+const nsWindowCollectionBehaviorCanJoinAllSpaces = 1 << 0
+
+// nsApplicationPresentationFullScreenBits are the bits of NSApplication's
+// presentationOptions that are on while one of its windows is in macOS's
+// fullscreen, or on its way out: the Dock and the menu bar hidden until the
+// pointer reaches them (1<<0, 1<<2), and fullscreen itself (1<<10).
+const nsApplicationPresentationFullScreenBits = 1<<0 | 1<<2 | 1<<10
+
 // nsRect is AppKit's NSRect.
 type nsRect struct{ X, Y, Width, Height float64 }
+
+// nsPoint is AppKit's NSPoint.
+type nsPoint struct{ X, Y float64 }
+
+// PointerPosition returns where the mouse pointer is, in window pixels as
+// MousePosition gives it, asking macOS instead of the window: a window that
+// lets the mouse through (SetMousePassthrough) hears nothing of it. AppKit
+// counts both from the bottom of the screen.
+func PointerPosition() (x, y float32, ok bool) {
+	at := objc.Send[nsPoint](objc.ID(objc.GetClass("NSEvent")), selMouseLocation)
+	window := nsWindow()
+	area := objc.Send[nsRect](window, selContentRectForFrameRect, objc.Send[nsRect](window, selFrame))
+	return float32(at.X - area.X), float32(area.Y + area.Height - at.Y), true
+}
+
+// dropWindowShadow takes away the shadow macOS draws around a window. Around
+// a see-through one it follows the shape of what the game drew when the
+// window opened, and stays there, like a ghost, as the drawing changes.
+func dropWindowShadow() {
+	nsWindow().Send(selSetHasShadow, false)
+}
 
 // windowMeasured is whether MeasureWindow has seen raylib keep the window's
 // own size. It checks no more after that: the wrong size only comes while
@@ -149,6 +188,48 @@ func DisplayScale() float32 {
 		return float32(scale)
 	}
 	return 1
+}
+
+// InSystemFullscreen reports whether the window is in macOS's fullscreen or
+// still sliding into or out of it, when its size, place and frame are
+// AppKit's to change: golib waits to change them.
+func InSystemFullscreen() bool {
+	if rl.IsWindowHidden() {
+		return false
+	}
+	// The window loses its fullscreen style as it starts to slide out; the
+	// application keeps fullscreen's presentation, with the menu bar and the
+	// Dock hidden, until the window is back on the desktop.
+	app := objc.ID(objc.GetClass("NSApplication")).Send(selSharedApplication)
+	return inSystemFullscreen() || objc.Send[uint](app, selPresentationOptions)&nsApplicationPresentationFullScreenBits != 0
+}
+
+// WorkArea returns the part of the monitor the window is on that the menu
+// bar and the Dock leave free, from the monitor's top-left corner: AppKit's
+// visibleFrame, which it measures from the bottom-left one.
+func WorkArea() (x, y, width, height int) {
+	screen := nsWindow().Send(selScreen)
+	if screen == 0 { // a window on no screen, such as a hidden one
+		_, _, width, height = MonitorBounds()
+		return 0, 0, width, height
+	}
+	all := objc.Send[nsRect](screen, selFrame)
+	free := objc.Send[nsRect](screen, selVisibleFrame)
+	return int(free.X - all.X), int(all.Y + all.Height - free.Y - free.Height), int(free.Width), int(free.Height)
+}
+
+// joinEveryDesktop shows the window on every desktop (space) of macOS, or on
+// its own alone again. A window kept over other programs' follows the player
+// from one desktop to the next, as a panel does; without it, it would stay
+// behind on the desktop it was opened on.
+func joinEveryDesktop(on bool) {
+	behavior := objc.Send[uint](nsWindow(), selCollectionBehavior)
+	if on {
+		behavior |= nsWindowCollectionBehaviorCanJoinAllSpaces
+	} else {
+		behavior &^= nsWindowCollectionBehaviorCanJoinAllSpaces
+	}
+	nsWindow().Send(selSetCollectionBehavior, behavior)
 }
 
 // inSystemFullscreen reports whether the window is in macOS's fullscreen, or

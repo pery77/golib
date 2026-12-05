@@ -253,5 +253,5 @@ func (img *Image) copyBGRA(bgra []byte, wide, tall, x, y, w, h int) {
 			dst[i], dst[i+1], dst[i+2], dst[i+3] = src[i+2], src[i+1], src[i], 255
 		}
 	}
-	img.changed = true
+	img.sharp.changed, img.smooth.changed = true, true
 }
