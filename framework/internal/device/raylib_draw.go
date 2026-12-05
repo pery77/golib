@@ -32,9 +32,11 @@ func BeginFrame() {
 	rl.BeginDrawing()
 }
 
-// EndFrame ends the frame BeginFrame started.
+// EndFrame ends the frame BeginFrame started. raylib reads the input for the
+// next frame as it ends this one.
 func EndFrame() {
 	rl.EndDrawing()
+	inputRead()
 }
 
 // BeginTarget sends the drawing that follows into target instead of the
@@ -237,7 +239,7 @@ func MakeOpaque(rect Rectangle) {
 // NewShader compiles a post-processing shader from the source of a fragment
 // shader, or says why it couldn't.
 func NewShader(fragment string) (Shader, error) {
-	shader := rl.LoadShaderFromMemory(vertexShaderSource, fragment)
+	shader := rl.LoadShaderFromMemory(platformShader(vertexShaderSource), platformShader(fragment))
 	// raylib falls back to its default shader when the source doesn't compile.
 	if shader.ID == 0 || shader.ID == rl.GetShaderIdDefault() {
 		return Shader{}, errors.New("it doesn't compile: the raylib warnings above say where and why")

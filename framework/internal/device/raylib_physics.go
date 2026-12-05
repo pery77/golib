@@ -37,6 +37,10 @@ func nativeName() string {
 		return "golibnative.dll"
 	case "darwin":
 		return "golibnative.dylib"
+	case "android":
+		// In the APK's lib/arm64-v8a/, where Android installs only files
+		// named lib*.so, and opened by name from there.
+		return "libgolibnative.so"
 	}
 	return "golibnative.so"
 }

@@ -308,6 +308,10 @@ func OpenURL(url string) {
 	js.Global().Call("open", url, "_blank", "noopener")
 }
 
+// ClipboardText is "" in a browser: it gives its clipboard to a page only
+// through a prompt of its own, asynchronously.
+func ClipboardText() string { return "" }
+
 // SetCursorVisible shows or hides the mouse pointer over the canvas.
 func SetCursorVisible(visible bool) {
 	js_().Call("setCursorVisible", visible)

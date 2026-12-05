@@ -127,7 +127,7 @@ Rigid bodies (`golib.PhysicsWorld.AddRigidBody`) are simulated by Jolt Physics: 
 | `golibnative.dll`, `.so` or `.dylib` for this machine | The GitHub release `nativeRelease` of `nativeRepository`, made by `.github/workflows/native.yml` | `.tools/native/` | `nativeChecksums`, one SHA-256 per platform |
 | `jolt-physics.wasm.js` and `jolt-physics.wasm.wasm` | The npm package `jolt-physics` `joltJSVersion`, through jsDelivr | `.tools/jolt/` | `joltJSFiles` |
 
-A file already there with the right checksum isn't downloaded again; a download with the wrong one is thrown away with a `[fail]` line. A platform with no checksum in `nativeChecksums` has no release yet: setup prints an `[info]` line, and keeps a library built by hand with `native/build.sh`. The release, native-2, covers Windows x86-64, Linux x86-64 and ARM64, and macOS on Intel and Apple silicon.
+A file already there with the right checksum isn't downloaded again; a download with the wrong one is thrown away with a `[fail]` line. A platform with no checksum in `nativeChecksums` has no release yet: setup prints an `[info]` line, and keeps a library built by hand with `native/build.sh`. The release, native-3, covers Windows x86-64, Linux x86-64 and ARM64, macOS on Intel and Apple silicon, and Android on ARM64, which `golib android` downloads instead of setup (see [Android](#android)).
 
 A game needs them only if it makes rigid bodies. `framework/internal/device` keeps the text `PhysicsMarker` in a variable the first time a world of rigid bodies is made, so the linker leaves the text in that game's builds and in no other, and golib looks for it in the executable or the `.wasm` (`usesRigidBodies`):
 
@@ -146,7 +146,7 @@ Run `golib doctor` first: it says whether `.tools/native/` and `.tools/jolt/` ho
 
 | Message | Cause | Fix |
 | --- | --- | --- |
-| `setup`: `[fail] cannot download GoLib's native library native-2: ...` or `cannot download JoltPhysics.js 1.1.0: ...` | No connection to github.com or cdn.jsdelivr.net, a proxy in the way, or a download that isn't the file GoLib expects (`isn't the file GoLib expects: its SHA-256 is ...`) | Run `golib setup` again with a connection. A checksum that keeps failing means the release changed: compare `SHA256SUMS` in the release with `nativeChecksums` in `tools/cli/native.go`, and never replace the checksum without knowing why |
+| `setup`: `[fail] cannot download GoLib's native library native-3: ...` or `cannot download JoltPhysics.js 1.1.0: ...` | No connection to github.com or cdn.jsdelivr.net, a proxy in the way, or a download that isn't the file GoLib expects (`isn't the file GoLib expects: its SHA-256 is ...`) | Run `golib setup` again with a connection. A checksum that keeps failing means the release changed: compare `SHA256SUMS` in the release with `nativeChecksums` in `tools/cli/native.go`, and never replace the checksum without knowing why |
 | `setup`: `[info] GoLib's native library has no release for <os>/<arch> yet` | A platform the release doesn't cover, such as Windows on ARM | Build it with `native/build.sh`, or CMake on Windows (see [native/README.md](../native/README.md)), or add the platform to the workflow |
 | `build`, `run` or `shot`: `[fail] ... games/<game> uses rigid bodies, which need GoLib's native library, and .tools/native/ has no golibnative...` | Setup hasn't run since rigid bodies came, or `.tools/` was cleaned | `golib setup`, then the command again |
 | `web` or `dist --web`: `[fail] games/<game> uses rigid bodies, which need JoltPhysics.js in a browser...` | The same, for `.tools/jolt/` | `golib setup` |
@@ -201,12 +201,12 @@ A game gets Steam with the build tag `steam` (see [Build tags](#build-tags)) and
 
 Every build, with the tag or without, passes the app ID with `-ldflags=-X golib.steamAppID=<id>`, as it passes the version. The tag `steam` without `steamAppID` in `game.json`, or without the library in `.tools/steamworks/`, stops the build with a `[fail]` line that says what to do; Steam has no library for Windows on ARM, where the tag stops the build too. Without the tag, a game neither carries nor loads the library: the framework's `steam_off.go` replaces the calls.
 
-The framework calls Steam's flat C API through purego, with no C compiler, in `framework/internal/device/steam_desktop.go`, built only with the tag. It loads the library from beside the executable, then from `../Frameworks/`, then from the library search path; starts Steam with `SteamAPI_InitFlat` before the window opens; calls `SteamAPI_RunCallbacks` and sends unlocked achievements each frame, on the main thread; and calls `SteamAPI_Shutdown` when `golib.Run` returns. When Steam doesn't start, the game plays without it, and `golib.SteamError` says why: `Steam isn't running, or isn't logged in`, the Steam client being older than the library, or Steam's own message.
+The framework calls Steam's flat C API through purego, with no C compiler, in `framework/internal/device/steam_desktop.go`, built only with the tag. It loads the library from beside the executable, then from `../Frameworks/`, then from the library search path; starts Steam with `SteamAPI_InitFlat` before the window opens; takes Steam's callbacks each frame through its manual dispatch (`SteamAPI_ManualDispatch_*`, in `steam_browser_desktop.go`), which hands them over as plain structures, where `SteamAPI_RunCallbacks` hands them to C++ objects purego can't make, and sends unlocked achievements, on the main thread; and calls `SteamAPI_Shutdown` when `golib.Run` returns. When Steam doesn't start, the game plays without it, and `golib.SteamError` says why: `Steam isn't running, or isn't logged in`, the Steam client being older than the library, or Steam's own message. Since SDK 1.65, which removed `IsSteamRunningOnSteamDeck` and moved `ISteamUtils` to v011, `golib.SteamOnDeck` asks `IsRunningOnSteamHardware` for a Steam Deck; a library from SDK 1.64 or older no longer loads.
 
 To move GoLib to a newer SDK:
 
 1. Download it from partner.steamgames.com and run `golib steam-sdk` with it: it replaces what `.tools/steamworks/` holds. Each developer does the same, since the libraries never enter git.
-2. Compare the interfaces in the new SDK's `public/steam/steam_api_flat.h`, such as `SteamAPI_SteamUserStats_v013`, `SteamAPI_SteamApps_v009` and `SteamAPI_SteamUtils_v010`, with the constants in `framework/internal/device/steam.go`, and the signatures of the functions `steam_desktop.go` calls. A newer library keeps the old interfaces working, so this is only needed for something new; when a version changes, change the constant and check the functions of that interface.
+2. Compare the interfaces in the new SDK's `public/steam/steam_api_flat.h`, such as `SteamAPI_SteamUserStats_v013`, `SteamAPI_SteamApps_v009`, `SteamAPI_SteamUtils_v011` and `SteamAPI_SteamHTMLSurface_v005`, with the constants in `framework/internal/device/steam.go`, and the signatures of the functions `steam_desktop.go` calls. A newer library keeps the old interfaces working, so this is only needed for something new; when a version changes, change the constant and check the functions of that interface.
 3. Run `golib test --tags steam` and a game built with `--tags steam`, with the Steam client running and logged in, and see `golib.SteamRunning` true.
 
 ## Screenshots
@@ -477,12 +477,14 @@ PowerShell also reads words joined by commas as a list, so `--tags demo,steam` d
 | `.tools/native/` | GoLib's native library, `golibnative`, downloaded from its release or built by `native/build.sh` |
 | `.tools/jolt/` | JoltPhysics.js, for web builds of games with rigid bodies |
 | `.tools/steamworks/` | The Steamworks API's libraries, copied from Valve's SDK by `golib steam-sdk`, and a `VERSION` file naming the SDK's version (see [Steamworks](#steamworks)) |
+| `.tools/android/` | Google's Android NDK and platform tools, downloaded by `golib android-sdk` once the developer accepts Google's license, and `debug-key.pem`, the key that signs debug APKs (see [Android](#android)) |
 | `.tools/config/`, `.tools/home/` | Go's telemetry counters (Windows and Linux; macOS) |
 | `.tools/gotools/` | Tools the VS Code Go extension installs, such as gopls |
 | `build/<game>/` | A game's debug executable, next to its copies of the raylib libraries, of `golibnative` when it uses rigid bodies, and, built with `--tags steam`, of the Steamworks API, with `steam_appid.txt` |
 | `build/native/` | `native/build.sh`'s CMake build |
 | `build/<game>/shots/` | Screenshots from the latest `golib shot` |
 | `build/<game>/dist/` | The latest `golib dist` build: the folder to share, `<game>/`, and its zip |
+| `build/<game>/android/` | The latest `golib android` build: `lib/arm64-v8a/libmain.so` and the debug APK, `<game>.apk` |
 | `build/golib/` | [The Go program](#the-go-program), `golib.exe` (`golib` on Linux and macOS), built by the scripts when a command needs it, and on Windows `golib-2.exe` and so on, built while `golib.exe` is running. `new` refuses `golib` as a game name, so no game's folder clashes with it. |
 
 `.tools/` and `build/` are git-ignored. `golib setup` creates `.tools/` and `golib clean --all` removes it; `golib build`, `run`, `shot` and `dist` create `build/` and `golib clean` removes it. `.tools/downloads/` only exists while setup is downloading.
@@ -544,6 +546,72 @@ build/<game>/dist/
     THIRD-PARTY-LICENSES.txt    Go's license and jfxr's; a web build has no raylib in it
   <game>-<version>-web.zip      the file to upload to itch.io; <game>-<version>-demo-web.zip with --tags demo, and game.json's fileName in place of <game>
 ```
+
+## Android
+
+A game becomes an Android app through the raylib backend, as on the desktop, but built with a C compiler: raylib-go builds for Android only through cgo, which compiles raylib's C sources with Google's Android NDK and links them into the game. The game is a shared library, `libmain.so`, that Android's `NativeActivity` loads, so the app has no Java or Kotlin code. This is stage 1 of the Android build (see [the roadmap](roadmap.md#android-planned-2026-12-05)): debug APKs, for a phone connected over USB. Stage 3 builds APKs to share and bundles for Google Play.
+
+### The NDK and adb
+
+`golib setup` never downloads them: most people never build for Android, and Google lets developers use them under its own license, the Android Software Development Kit License Agreement, which is theirs to accept. `golib android-sdk` (`tools/cli/android.go`) says what it downloads and where that license is, and downloads nothing:
+
+```sh
+./golib android-sdk                    # says what, how big, and where the license is
+./golib android-sdk --accept-license   # downloads, once you have read and accepted it
+```
+
+With `--accept-license` it downloads NDK r30 (about 700 MB, 2 GB unpacked) and the platform tools 37.0.3 (about 8 MB, with `adb`) from Google's repository, `dl.google.com/android/repository/`, through `.tools/android/downloads/`, checks each zip against the SHA-1 that Google's index, `repository2-3.xml`, gives it, unpacks them into `.tools/android/android-ndk-r30/` and `.tools/android/platform-tools/`, keeping which files run and the links the NDK has on Linux and macOS, and deletes the zips. Run again, it finds them by the `Pkg.Revision` of their `source.properties` and downloads nothing. The names and checksums are in `android.go`, one per system: moving to a newer NDK or platform tools means new ones from that index. Google builds the NDK for x86-64 Windows, Linux and macOS (one for Intel and Apple silicon both); Linux on ARM has none, and `android-sdk` says so.
+
+### `golib android`
+
+```sh
+./golib android asteroids
+```
+
+`android [game]` builds the game into a debug APK, `build/<game>/android/<game>.apk`, and when a phone with USB debugging on is connected, installs it, starts it and shows its log until the game ends; Ctrl+C stops showing the log and leaves the game running on the phone. It takes `--tags` as `build` does, and a tag `game.json` keeps to dist builds too, since an Android build carries its assets as a dist build does. What it does:
+
+1. Builds `build/<game>/android/lib/arm64-v8a/libmain.so` with golib's Go environment (see [Go toolchain and environment](#go-toolchain-and-environment)) and these on top: `GOOS=android`, `GOARCH=arm64`, `CGO_ENABLED=1`, `CC` and `CXX` the NDK's `clang` and `clang++` with `--target=aarch64-linux-android24`, `CGO_CFLAGS=-DGRAPHICS_API_OPENGL_ES3 -O2`, which gives raylib an OpenGL ES 3 context instead of the ES 2 one raylib-go asks for, and an empty `GOFLAGS`. The build is `-buildmode=c-shared` with the tag `golib_dist`, so the game's `assets/` folder goes inside, as in a dist build: a phone can't read the game's folder on the computer. It links with `-extldflags=-Wl,-z,max-page-size=16384,--wrap=fopen`: the first aligns the library for phones with 16 KB memory pages, which Google Play requires of apps for Android 15 and later, and the second is a flag raylib 6.0's Android platform needs, to open files from the APK, and raylib-go doesn't pass, without which the library fails to load with `cannot locate symbol "__real_fopen"`. The first build compiles raylib's C, about 20 seconds; later ones take a few. A game with an `assets/` folder needs an `assets.go`, as for a dist build.
+2. Packs the APK in Go (`tools/cli/apk.go`), with neither the Android SDK's build tools nor a JDK: a binary `AndroidManifest.xml` for a `NativeActivity` with `hasCode="false"`, OpenGL ES 3 required, Android 7.0 (API level 24) at least, targeting Android 16 (API level 36), `debuggable`, a `singleTask` activity that handles every configuration change itself, so that neither turning the phone nor its icon starts the game a second time, and, with an `icon.png`, `android:icon` pointing at it; zipped with the library, compressed, which `extractNativeLibs` allows, and with the icon and `resources.arsc`, stored and on four-byte boundaries, which Android 11 and later ask of an app that targets them; and signed with APK Signature Scheme v2. The key is `.tools/android/debug-key.pem`, an RSA key and a certificate that golib makes the first time and that signs every debug APK built in this project; it never enters a repository. The app's name is `game.json`'s `title`, its version name the `version`, and its application ID `game.json`'s `androidID`, such as `"com.example.asteroids"`, or `org.golib.<game>` without one.
+3. Finds the phone with `.tools/android/platform-tools/adb devices`, the first when there are several. With none, the APK is built and golib says how to connect one; a phone that hasn't allowed this computer yet is a `[fail]` that says to allow it on the phone's screen.
+4. Installs with `adb install -r -d`, over what is there, even an older version. Android refuses to replace an app signed with another key, such as one built in another copy of GoLib, and golib then prints the `adb uninstall` command that removes it, which deletes what the game saved on the phone, and doesn't run it itself.
+5. Starts the game with `adb shell am start` and the launcher's intent, and shows its log with `adb logcat --pid` and the tags `GoLib` (the game's `log` and what it prints), `Go` (panics), `raylib`, `libc` (native crashes) and `AndroidRuntime`, until the game's process ends.
+
+To connect a phone: in its settings, tap the build number seven times, which turns on the developer options, turn on USB debugging there, connect it, and allow this computer on its screen. Some phones ask for more: Xiaomi's turn the screen off whatever `adb` asks, so unlock it before `golib android`; a game, once started, keeps the screen on itself.
+
+### `golib dist --android`
+
+```sh
+./golib dist asteroids --android
+```
+
+`dist [game] --android` builds the APK to share: `build/<game>/dist/android/<fileName>-<version><tags>-android-arm64.apk`, with `THIRD-PARTY-LICENSES.txt` next to it. Players copy it to their phone and open it there; Android asks them once to allow installing apps from the app they opened it with, a browser or a file app. It is built as `golib android` builds, but:
+
+- **Not debuggable**, and with `THIRD-PARTY-LICENSES.txt` inside it too, the notices a desktop dist build writes, with raylib built into `libmain.so` from raylib-go's sources in place of raylib's library.
+- **Its version** is `game.json`'s `version`, which a release needs: `versionName` as written, and `versionCode`, the number Android compares to know an update, as major × 10000 + minor × 100 + patch, so `1.2.3` is 10203. Each part goes up to 99, and a label such as `-beta` doesn't count, so two releases that differ only in their label have the same code: a phone installs the second over the first, but Google Play refuses it, and a phone refuses an APK whose code is lower than the installed one's.
+- **Its ID** is `game.json`'s `androidID`, such as `"com.yourname.rocks"`. Without one it is `org.golib.<game>`, with a `[warn]`: Android knows an app by its ID, and a game that changes it after players have it becomes another app beside the first.
+- **Its key** is the game's own, `games/<game>/keys/android-release.pem`, made by the first release, with a `keys/.gitignore` of `*` that keeps the key out of the game's repository and of GoLib's. golib says so with a `[warn]` when it makes it: **back it up somewhere other than this computer**. Every release after it signs with it, and Android installs an update only when it is signed with the same key, as Google Play does; a game whose key is lost can only ship as a new app. Never commit it, and never share it.
+- **Not over a debug build.** `golib android` signs with the debug key of this copy of GoLib, so on a phone that has the game's debug build, the release APK doesn't install over it (Android says only that the app isn't installed): uninstall the debug build first, which deletes its saved data. `dist` says so with an `[info]`.
+- **Files beside the executable**: a phone shows players no files beside an app, so what `besideExecutable` lists under `assets/` stays inside the APK with the rest, which golib says with an `[info]`, and anything outside `assets/` isn't carried, which is a `[warn]`.
+- **The icon** is `icon.png` at 192 by 192 pixels, one picture Android scales for every screen, in `res/drawable-nodpi-v4/`, with a `resources.arsc` naming it. Without `icon.png` the app shows Android's default icon. Adaptive icons, a foreground and a background that the phone shapes, aren't built.
+
+Not yet: an Android App Bundle (`.aab`), which Google Play takes instead of an APK; until then an APK is shared by hand, on itch.io or a page of the developer's own (see [docs/roadmap.md](roadmap.md#android-planned-2026-12-05)).
+
+### What differs on a phone
+
+`framework/internal/device/raylib_android.go` holds what differs from the desktop, which `raylib_desktop.go` and `raylib_other.go` hold:
+
+- **Start.** `-buildmode=c-shared` never calls the game's `main`: raylib-go calls the function `rl.SetMain` gave it, on the thread Android's native app glue makes. The backend links that function to the game's `main.main` with `//go:linkname`, so a game needs nothing of its own for Android. When `main` returns, the backend closes the activity, waits for Android to take it down, and ends the process, so that the next time the game opens it starts from nothing, as a program does.
+- **Screen.** `OpenWindow` asks Android, through JNI, to hold the screen upright when the game's screen is taller than it is wide and on its side otherwise (`sensorPortrait` or `sensorLandscape`), hides the status and navigation bars (`SYSTEM_UI_FLAG_IMMERSIVE_STICKY`), keeps the screen on, and opens raylib's window at 0 by 0, the whole screen, which package golib scales the game into as it does a window. Android turns the screen before raylib measures it. A phone with a camera in the screen keeps a black band on that side, outside the window.
+- **Fingers.** `TouchPoints` reads raylib's touch points, and a handler of GoLib's in front of raylib's sees every landing first, so a finger that lands and lifts between two frames is reported once, and each finger gets a number never used before (`fingers.go`). `TouchScreen` is true, so `golib.PlayingWithTouch` starts true. The mouse never moves on its own and its buttons are never down: package golib moves it with the oldest finger.
+- **Back.** The back button, or the gesture from a screen's edge, is `KeyEscape` to a game, and doesn't count as the keyboard for `golib.PlayingWithTouch`. Android sends its press and its release together, so the handler counts presses and `EndFrame` takes them.
+- **Shaders.** A post-processing shader goes through `device.ESShader`, as on the web, into GLSL ES 3.00.
+- **Saved data** goes in the app's own folder, `activity->internalDataPath`, which nothing else reads and uninstalling deletes; **languages** come from the phone's locale, its first language only; **logs** go to Android's log; one **monitor**, the screen.
+- **Leaving and coming back.** raylib stops the game while it hasn't the focus, and keeps its graphics context for the next window. A second handler of GoLib's, in front of raylib's for the activity's commands, silences the game from the moment Android pauses it until it is back with the focus, hides the bars again, waits while the game has the focus but no window, ends the game if Android takes the activity down while it waits for the focus, and says in the log if Android dropped the graphics context, which GoLib can't recover from yet.
+- **One activity.** The manifest makes the activity `singleTask` and takes every configuration change, and `golib android` starts it with the launcher's intent, so the game's icon brings back the running game instead of starting its `main` a second time in the same process, which raylib can't survive; a second start ends the process, saying so in the log.
+- **Links.** `golib.OpenURL` sends a view intent through JNI, and logs that no app opens the link when none does. `golib.SetWindowSize` does nothing.
+- **3D.** The 3D runs on OpenGL ES 3.0 through the same calls as on the desktop, found with `eglGetProcAddress`: `gpuShader` turns its shaders into GLSL ES 3.00, as the web backend does, with every float, whole number and sampler in high precision, and the depth-only framebuffers of shadow maps set their draw buffers with `glDrawBuffers`, which OpenGL ES has, instead of `glDrawBuffer`. After every 3D pass the first ten OpenGL ES errors are logged, and a framebuffer GoLib makes that OpenGL ES can't draw into is logged too, since a refused effect goes missing silently. The 3D draws there as on the desktop, but a phone's graphics card is far slower (see the frame rates measured in [docs/roadmap.md](roadmap.md#android-planned-2026-12-05)): GoLib changes no setting on its own, and a game asks `golib.OnAndroid` to choose lighter ones.
+- **Rigid bodies.** A game whose `libmain.so` makes rigid bodies gets GoLib's native library in its APK, as `lib/arm64-v8a/libgolibnative.so`, which the game opens by that name; `golib android` downloads it from the release, native-3, into `.tools/native/android-arm64/golibnative.so`, checked against its checksum, and puts a copy stripped of its symbols by the NDK's `llvm-strip` in the APK, 3 MB instead of 28 (see [native/README.md](../native/README.md)). A release APK lists Jolt in its `THIRD-PARTY-LICENSES.txt`.
+- **Not yet:** `Sound.SetLowPass` does nothing (raylib-go has no way to run Go on the sound device's thread there), language models (`golibllm`) aren't built for Android, and a phone of another maker is stage 2's to try.
 
 ## Adding a command
 

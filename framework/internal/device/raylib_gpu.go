@@ -123,7 +123,7 @@ var gl struct {
 	FramebufferTexture2D, GenRenderbuffers, BindRenderbuffer                 uintptr
 	RenderbufferStorage, FramebufferRenderbuffer, DeleteRenderbuffers        uintptr
 	Viewport, ClearBufferfv, BlendFuncSeparate, DrawArrays                   uintptr
-	DrawBuffer, ReadBuffer, TexSubImage2D, ColorMask                         uintptr
+	DrawBuffers, ReadBuffer, TexSubImage2D, ColorMask                        uintptr
 	BlitFramebuffer                                                          uintptr
 
 	// empty is a vertex array with nothing in it, for a triangle over the
@@ -176,7 +176,7 @@ func loadGL() {
 		{&gl.FramebufferRenderbuffer, "glFramebufferRenderbuffer"}, {&gl.DeleteRenderbuffers, "glDeleteRenderbuffers"},
 		{&gl.Viewport, "glViewport"}, {&gl.ClearBufferfv, "glClearBufferfv"},
 		{&gl.BlendFuncSeparate, "glBlendFuncSeparate"}, {&gl.DrawArrays, "glDrawArrays"},
-		{&gl.DrawBuffer, "glDrawBuffer"}, {&gl.ReadBuffer, "glReadBuffer"},
+		{&gl.DrawBuffers, "glDrawBuffers"}, {&gl.ReadBuffer, "glReadBuffer"},
 		{&gl.TexSubImage2D, "glTexSubImage2D"}, {&gl.ColorMask, "glColorMask"},
 		{&gl.BlitFramebuffer, "glBlitFramebuffer"},
 	} {
@@ -451,6 +451,7 @@ func UnloadMesh(mesh Mesh) {
 // and links them, or says why it couldn't.
 func NewProgram(vertex, fragment string) (Program, error) {
 	loadGL()
+	vertex, fragment = gpuShader(vertex), gpuShader(fragment)
 	vs, err := compileShader(glVertexShader, vertex)
 	if err != nil {
 		return Program{}, fmt.Errorf("vertex shader: %w", err)
@@ -570,6 +571,7 @@ func End3D(compose Program) {
 	glCall(gl.Enable, glCullFace)
 	glCall(gl.BlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
 	glCall(gl.UseProgram, 0)
+	reportGLErrors("a 3D pass")
 }
 
 // NewShadowMap makes a shadow map width by height texels, which a pass can
@@ -592,8 +594,10 @@ func NewShadowMap(width, height int) ShadowMap {
 	glCall(gl.GenFramebuffers, 1, uintptr(unsafe.Pointer(&m.ID)))
 	glCall(gl.BindFramebuffer, glFramebuffer, uintptr(m.ID))
 	glCall(gl.FramebufferTexture2D, glFramebuffer, glDepthAttachment, glTexture2D, uintptr(m.texture), 0)
-	glCall(gl.DrawBuffer, glNone)
+	none := uint32(glNone) // glDrawBuffer, which OpenGL ES lacks, in its plural
+	glCall(gl.DrawBuffers, 1, uintptr(unsafe.Pointer(&none)))
 	glCall(gl.ReadBuffer, glNone)
+	checkFramebuffer(fmt.Sprintf("a shadow map of %d by %d", width, height))
 	glCall(gl.BindFramebuffer, glFramebuffer, uintptr(target3D.fbo))
 	return m
 }
@@ -643,6 +647,7 @@ func NewWorkTarget(width, height int) WorkTarget {
 	glCall(gl.GenFramebuffers, 1, uintptr(unsafe.Pointer(&t.ID)))
 	glCall(gl.BindFramebuffer, glFramebuffer, uintptr(t.ID))
 	glCall(gl.FramebufferTexture2D, glFramebuffer, glColorAttachment0, glTexture2D, uintptr(t.texture), 0)
+	checkFramebuffer(fmt.Sprintf("a work target of %d by %d", width, height))
 	glCall(gl.BindFramebuffer, glFramebuffer, uintptr(target3D.fbo))
 	return t
 }

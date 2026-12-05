@@ -277,6 +277,10 @@ func saveFolder() (folder string, place savePlace, err error) {
 	if device.HasSaveStore {
 		return "", saveInStore, nil
 	}
+	// A phone gives each app a folder of its own.
+	if folder := device.SaveFolder(); folder != "" {
+		return folder, saveInFolder, nil
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return "", saveInFolder, err

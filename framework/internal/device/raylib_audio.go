@@ -133,7 +133,7 @@ func setLowPass(stream rl.AudioStream, hertz float32) {
 		}
 		filter = &lowPass{}
 		lowPasses[stream.Buffer] = filter
-		rl.AttachAudioStreamProcessor(stream, filter.process)
+		attachLowPass(stream, filter)
 	}
 	filter.set(hertz)
 }

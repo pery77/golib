@@ -28,11 +28,15 @@ const (
 func drawWorld(screen *golib.Screen, w *world, fx *effects, camera *golib.Camera3D) {
 	screen.Clear(golib.Black)
 	screen.Begin3D(camera)
-	screen.SetEnvironment(golib.Environment{
+	env := golib.Environment{
 		HDRI: sunsetSky, SkyBackground: true,
 		SunDirection: sunDirection, SunColor: sunColor, SunStrength: sunStrength,
 		Exposure: exposure, Bloom: bloom, ShadowDistance: shadowReach,
-	})
+	}
+	if golib.OnAndroid() {
+		env.Resolution = 0.5 // a phone draws far less than a computer
+	}
+	screen.SetEnvironment(env)
 	screen.DrawMeshWith(planeMesh, golib.Transform{Scale: golib.Vector3{X: waterSize, Z: waterSize}}, water)
 	for i, o := range obstacles {
 		if o.islet {

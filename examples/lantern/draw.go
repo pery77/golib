@@ -47,6 +47,11 @@ func drawWorld(screen *golib.Screen, w *world, camera *golib.Camera3D, showExplo
 	if sun, ok := level.Sun(); ok {
 		env.SunDirection, env.SunColor, env.SunStrength = sun.Direction, sun.Color, sun.Strength
 	}
+	if golib.OnAndroid() {
+		// A phone draws far less than a computer: the haze and its light
+		// shafts cost the most, and half the 3D's pixels the rest.
+		env.Haze, env.Resolution = 0, 0.5
+	}
 	screen.SetEnvironment(env)
 	for i, lamp := range level.Lights() {
 		lamp.Intensity *= flicker(i, w.time)

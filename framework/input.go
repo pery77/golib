@@ -252,7 +252,10 @@ func (q *inputQueue) readKeyboard(isDown, wasPressed func(Key) bool) {
 	q.keyboardUsed = false
 	for _, key := range polledKeys {
 		q.down[key] = isDown(key)
-		if q.down[key] || wasPressed(key) {
+		// A phone's back button reaches the game as Esc, but it is part of
+		// the phone, not a keyboard, and doesn't put away the fingers.
+		backButton := key == KeyEscape && device.EscapeIsBack
+		if (q.down[key] || wasPressed(key)) && !backButton {
 			q.keyboardUsed = true
 		}
 		if wasPressed(key) {

@@ -36,11 +36,13 @@ cmake --build build/native --config Release
 
 then copy `build/native/Release/golibnative.dll` into `.tools/native/`.
 
+For Android phones, the workflow cross-compiles the same CMake project with the NDK's toolchain file (`-DCMAKE_TOOLCHAIN_FILE=<ndk>/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=24 -DANDROID_STL=c++_static`). Put a library built by hand at `.tools/native/android-arm64/golibnative.so`, where `golib android` and `golib dist --android` take it from when `nativeChecksums` has no `android/arm64` (otherwise they download the release's over it), and carry it in the APK as `lib/arm64-v8a/libgolibnative.so`, the name Android installs. Link the C++ runtime inside it and align it to 16 KB pages (`-Wl,-z,max-page-size=16384`), which Google Play asks for.
+
 ## Making a release
 
 1. Change `nativeRelease` in `tools/cli/native.go` to the next `native-<n>`.
-2. Push a tag of that name to the repository named by `nativeRepository`: `git tag native-2 && git push <remote> native-2`. The workflow builds Windows (x86-64), Linux (x86-64 and ARM64) and macOS (Intel and Apple silicon) and publishes a release with the five files and `SHA256SUMS`.
-3. Copy the checksums from `SHA256SUMS` into `nativeChecksums` in `tools/cli/native.go`, one per platform, such as `"windows/amd64": "…"`, and commit that.
+2. Push a tag of that name to the repository named by `nativeRepository`: `git tag native-4 && git push <remote> native-4`. The workflow builds Windows (x86-64), Linux (x86-64 and ARM64), macOS (Intel and Apple silicon) and Android (ARM64), and publishes a release with the six files and `SHA256SUMS`; native-2, made before the Android job, has five; native-3 has all six.
+3. Copy the checksums from `SHA256SUMS` into `nativeChecksums` in `tools/cli/native.go`, one per platform, such as `"windows/amd64": "…"`, and `"android/arm64"` for the Android file, which `golib android` downloads into `.tools/native/android-arm64/` for a game with rigid bodies, and commit that.
 4. Run `golib setup` on each platform you can, then `golib test`: the framework's rigid body tests skip without the library and run with it.
 
 ## golibllm, for language models

@@ -95,6 +95,7 @@ func OpenWindow(width, height int, title string, hidden, resizable, highDPI bool
 		flags |= rl.FlagWindowHighdpi
 	}
 	rl.SetConfigFlags(flags)
+	width, height = windowRequest(width, height)
 	rl.InitWindow(int32(width), int32(height), title)
 	if !rl.IsWindowReady() {
 		return false
@@ -152,16 +153,6 @@ func WindowPosition() (x, y int) {
 	return int(position.X), int(position.Y)
 }
 
-// SetWindowSize resizes the window.
-func SetWindowSize(width, height int) {
-	rl.SetWindowSize(width, height)
-}
-
-// SetWindowPosition moves the window's top-left corner on the desktop.
-func SetWindowPosition(x, y int) {
-	rl.SetWindowPosition(x, y)
-}
-
 // SetWindowMinSize sets the smallest size the player can drag the window to.
 func SetWindowMinSize(width, height int) {
 	rl.SetWindowMinSize(width, height)
@@ -180,35 +171,9 @@ func SetWindowBorder(on bool) {
 	}
 }
 
-// MonitorBounds returns the position and size of the monitor the window is on.
-func MonitorBounds() (x, y, width, height int) {
-	monitor := rl.GetCurrentMonitor()
-	corner := rl.GetMonitorPosition(monitor)
-	return int(corner.X), int(corner.Y), rl.GetMonitorWidth(monitor), rl.GetMonitorHeight(monitor)
-}
-
-// MonitorCount returns how many monitors are connected.
-func MonitorCount() int {
-	return rl.GetMonitorCount()
-}
-
-// Monitor returns monitor i's name, the position of its top-left corner on
-// the desktop, its size and its refresh rate, in frames per second.
-func Monitor(i int) (name string, x, y, width, height, refresh int) {
-	corner := rl.GetMonitorPosition(i)
-	return rl.GetMonitorName(i), int(corner.X), int(corner.Y), rl.GetMonitorWidth(i), rl.GetMonitorHeight(i), rl.GetMonitorRefreshRate(i)
-}
-
-// CurrentMonitor returns the monitor the window is on, as an index for
-// Monitor.
-func CurrentMonitor() int {
-	return rl.GetCurrentMonitor()
-}
-
-// OpenURL opens url, a web page or a mail to write, in the program the
-// player's system opens such links with.
-func OpenURL(url string) {
-	rl.OpenURL(url)
+// ClipboardText is the text on the system's clipboard, or "".
+func ClipboardText() string {
+	return rl.GetClipboardText()
 }
 
 // SetCursorVisible shows or hides the mouse pointer over the window.

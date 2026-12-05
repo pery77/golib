@@ -2,9 +2,10 @@
 // tools/bootstrap/ build it into build/golib/ and start it for the commands
 // that have moved here, passing their arguments on; nobody needs to start it
 // by hand. Commands move here from the scripts one at a time (see
-// docs/roadmap.md): new, build, run, shot, test, dist, web, and setup once Go
-// is installed. The scripts keep help, the start of setup, doctor, clean and go,
-// which have to work before this program can be built.
+// docs/roadmap.md): new, build, run, shot, test, dist, web, android,
+// android-sdk, and setup once Go is installed. The scripts keep help, the
+// start of setup, doctor, clean and go, which have to work before this program
+// can be built.
 //
 // It prints what the scripts print: one fact per line, starting with [ok],
 // [info], [warn] or [fail], then a summary line. The exit code is 0 after
@@ -36,6 +37,9 @@ var commands = map[string]func(c *cli, options []string) int{
 	"web":   (*cli).web,
 
 	"steam-sdk": (*cli).steamSDK,
+
+	"android":     (*cli).android,
+	"android-sdk": (*cli).androidSDK,
 }
 
 func main() {

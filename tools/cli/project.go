@@ -28,6 +28,10 @@ type project struct {
 	runGame  func(run gameRun) (exitCode int, timedOut bool, err error)
 	signApp  func(app string) error
 	download func(url string) ([]byte, error)
+	// fetch downloads a large file straight to disk, and adb runs Android's adb
+	// when set: tests set it, and golib runs .tools/android/'s otherwise.
+	fetch func(url, path string) error
+	adb   func(args ...string) ([]byte, error)
 
 	// natives and joltJS are the files of Jolt that setup downloads, with
 	// their checksums: nativeChecksums and joltJSFiles, which tests replace.
@@ -63,7 +67,7 @@ func newProject(exe string, stdout, stderr io.Writer) (*project, error) {
 	if !isFile(filepath.Join(root, "tools", "cli", "go.mod")) {
 		return nil, fmt.Errorf("%s is not in the build/golib/ folder of a GoLib project: start it with golib, which builds it there", exe)
 	}
-	p := &project{root: root, goos: runtime.GOOS, goarch: runtime.GOARCH, download: download, natives: nativeChecksums, joltJS: joltJSFiles, llms: llmChecksums}
+	p := &project{root: root, goos: runtime.GOOS, goarch: runtime.GOARCH, download: download, fetch: fetch, natives: nativeChecksums, joltJS: joltJSFiles, llms: llmChecksums}
 	p.runGo = func(call goCall) ([]byte, error) {
 		cmd := p.goCommand(call.dir, call.args)
 		cmd.Env = append(cmd.Env, call.env...)

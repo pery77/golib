@@ -8,7 +8,7 @@
 # tools/bootstrap/golib.sh is the Linux/macOS twin of this file. Both must expose the same
 # commands, options, output format and exit codes: change one, change the other.
 # Most commands live in tools/cli, a Go program that both scripts build and start (Invoke-Cli
-# here): new, build, run, shot, test, dist, web, steam-sdk and the end of setup. This file keeps what has to
+# here): new, build, run, shot, test, dist, web, android, android-sdk, steam-sdk and the end of setup. This file keeps what has to
 # work before that program can be built: help, setup up to installing Go, doctor, go and clean.
 # Keep this file ASCII-only: Windows PowerShell 5.1 reads files without a BOM as ANSI.
 #
@@ -63,8 +63,10 @@ Commands:
   new <name>              Create games/<name>/, a small game ready to run, from tools/template/game/.
                           --example creates examples/<name>/, one of GoLib's examples, instead
   build [game]            Debug build of games/<game> into build/<game>/
-  dist [game] [--web]     Build games/<game> to share: a folder and its zip in build/<game>/dist/.
-                          --web builds it for the browser instead, zipped for itch.io
+  dist [game] [--web|--android]
+                          Build games/<game> to share: a folder and its zip in build/<game>/dist/.
+                          --web builds it for the browser instead, zipped for itch.io;
+                          --android builds an APK for phones, signed with the game's key
   run [game] [--dist]     Build games/<game>, then run it from its folder. --dist builds and
                           runs the build players get, from build/<game>/dist/<game>/
   shot [game] [frame...]  Run games/<game> in a hidden window and save screenshots of the given
@@ -82,6 +84,13 @@ Commands:
   web [game] [--port n]   Build games/<game> for the browser into build/<game>/web/ and serve it
                           on this machine. --no-open keeps the browser closed; --lan also
                           serves it to this network, to play on a phone or a tablet
+  android [game]          Build games/<game> into an Android APK, build/<game>/android/<game>.apk,
+                          and with a phone connected over USB, install it, start it and show
+                          its log until it ends (see docs/tooling.md#android)
+  android-sdk             Download Google's Android NDK and platform tools into .tools/android/,
+                          which golib android needs, once you accept Google's license with
+                          --accept-license. Without it, says what it downloads and where the
+                          license is, and downloads nothing
   steam-sdk <path>        Copy the Steamworks API's libraries from the Steamworks SDK, its zip or
                           its sdk folder, into .tools/steamworks/, for games built with
                           --tags steam. Run it again with a newer SDK to update it
@@ -94,7 +103,7 @@ Commands:
 games/ holds your games, and git ignores it: give each one a repository of its own.
 examples/ holds GoLib's examples, such as platformer: golib run platformer.
 
-build, run, shot, test, dist and web also take --tags <tags>: Go build tags,
+build, run, shot, test, dist, web and android also take --tags <tags>: Go build tags,
 separated by commas, for the game's files that say //go:build <tag>, such as
 a demo's. A zip made with them carries them in its name (see docs/tooling.md).
 The tag steam puts Steam in a game: it needs "steamAppID" in game.json and
@@ -521,6 +530,8 @@ switch -CaseSensitive ($command) {
     'test'   { Invoke-Cli 'test' $options }
     'web'    { Invoke-Cli 'web' $options }
     'steam-sdk' { Invoke-Cli 'steam-sdk' $options }
+    'android' { Invoke-Cli 'android' $options }
+    'android-sdk' { Invoke-Cli 'android-sdk' $options }
     'go'     { Invoke-GoCommand $options }
     'clean'  { Invoke-Clean $options }
     'help'   { Show-Help; exit 0 }

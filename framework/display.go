@@ -377,3 +377,12 @@ func windowScale(screenWidth, screenHeight, monitorWidth, monitorHeight int) int
 	}
 	return max(1, min(monitorWidth*4/5/screenWidth, monitorHeight*4/5/screenHeight))
 }
+
+// Clipboard returns the text on the system's clipboard, such as an address
+// the player copied, for a field of the game to paste with Ctrl+V; "" when
+// the clipboard holds no text. In a browser it is always "": a browser
+// gives its clipboard to a page only through a prompt of its own. Call it
+// from Update.
+func Clipboard() string {
+	return device.ClipboardText()
+}

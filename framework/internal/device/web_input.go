@@ -168,3 +168,13 @@ func GamepadSticks(pad int) (leftX, leftY, rightX, rightY float32) {
 	at := inSticks + pad*4
 	return number(at), number(at + 1), number(at + 2), number(at + 3)
 }
+
+// EscapeIsBack reports whether KeyEscape is also a phone's back button, which
+// in a browser it isn't: the browser's back button leaves the page.
+const EscapeIsBack = false
+
+// SaveFolder is "": a browser keeps saved data in its own store, as
+// HasSaveStore says, not in a folder.
+func SaveFolder() string {
+	return ""
+}

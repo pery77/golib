@@ -178,6 +178,20 @@ func (l *imageList) add(img *Image) {
 	l.images = append(l.images, img)
 }
 
+// free frees one picture's texture now, and forgets it, for a picture the
+// game is done with before Run ends, such as a SteamBrowser's.
+func (l *imageList) free(img *Image) {
+	l.Lock()
+	for i, other := range l.images {
+		if other == img {
+			l.images = append(l.images[:i], l.images[i+1:]...)
+			break
+		}
+	}
+	l.Unlock()
+	img.unload()
+}
+
 // unloadAll frees every picture's texture. The window must still be open.
 func (l *imageList) unloadAll() {
 	l.Lock()

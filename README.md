@@ -21,7 +21,7 @@ Make games in **Go**, powered by **[raylib](https://www.raylib.com)**, designed 
 
 That's all. There is nothing to install first:
 
-- Everything GoLib downloads lives inside the project, in `.tools/`. No C compiler is needed.
+- Everything GoLib downloads lives inside the project, in `.tools/`. No C compiler is needed, but for Android builds, whose compiler, Google's NDK, `golib android-sdk` downloads into `.tools/` too.
 - No global installs, no PATH changes, no environment variables, no admin rights.
 - To reset, run `golib clean --all` and then `golib setup` again. To uninstall, delete the folder.
 
@@ -66,12 +66,14 @@ GoLib reads Tiled maps, Aseprite files, PNG images, fonts, jfxr sounds and sound
 | `golib shot [game] [frame...]` | Saves screenshots of a game at the given frames, without opening a visible window. |
 | `golib web [game]` | Builds a game for the browser and serves it on your machine, so you can play it in a tab. `golib dist [game] --web` makes the zip to upload to itch.io. |
 | `golib test` | Checks and tests the framework, every example and game and GoLib's own Go program. |
+| `golib android [game]` | Builds a game into an Android app, an APK, and with a phone connected over USB, installs it, starts it and shows its log `golib dist [game] --android` makes the APK to share, signed with the game's own key (see [docs/tooling.md](docs/tooling.md#android)). |
+| `golib android-sdk` | Downloads Google's Android NDK and `adb` into `.tools/`, which `golib android` needs, once you accept Google's license with `--accept-license`. |
 | `golib steam-sdk <path>` | Copies the Steamworks API's libraries from Valve's Steamworks SDK, its zip or folder, for games built for Steam with `--tags steam` (see [docs/tooling.md](docs/tooling.md#steamworks)). |
 | `golib go <args>` | Runs the project's own Go, for example `golib go version`. |
 | `golib clean` | Deletes build outputs. Add `--all` to also delete the downloaded tools. |
 | `golib help` | Lists all commands. |
 
-Type `.\golib` on Windows (PowerShell or cmd) and `./golib` in bash or zsh. `[game]` is a folder name in `games/` or `examples/`, such as `golib run platformer`; leave it out when `games/` holds one game. `build`, `run`, `shot`, `test`, `dist` and `web` also take `--tags demo`, for a game that builds in more than one way, such as a demo beside the full game (see [docs/tooling.md](docs/tooling.md#build-tags)).
+Type `.\golib` on Windows (PowerShell or cmd) and `./golib` in bash or zsh. `[game]` is a folder name in `games/` or `examples/`, such as `golib run platformer`; leave it out when `games/` holds one game. `build`, `run`, `shot`, `test`, `dist`, `web` and `android` also take `--tags demo`, for a game that builds in more than one way, such as a demo beside the full game (see [docs/tooling.md](docs/tooling.md#build-tags)).
 
 ## What's inside
 

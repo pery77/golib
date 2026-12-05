@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"unsafe"
 
 	"github.com/ebitengine/purego"
 )
@@ -28,21 +29,27 @@ var steam struct {
 	running bool
 
 	userStats, apps, utils uintptr // the interfaces, once Steam runs
+	pipe                   int32   // the pipe callbacks come through (manual dispatch)
 
-	restartAppIfNecessary func(appID uint32) bool
-	initFlat              func(errMsg *byte) int32
-	runCallbacks          func()
-	shutdown              func()
-	userStatsInterface    func() uintptr
-	appsInterface         func() uintptr
-	utilsInterface        func() uintptr
-	setAchievement        func(self uintptr, name string) bool
-	getAchievement        func(self uintptr, name string, achieved *bool) bool
-	clearAchievement      func(self uintptr, name string) bool
-	storeStats            func(self uintptr) bool
-	indicateProgress      func(self uintptr, name string, current, max uint32) bool
-	currentGameLanguage   func(self uintptr) string
-	runningOnSteamDeck    func(self uintptr) bool
+	restartAppIfNecessary  func(appID uint32) bool
+	initFlat               func(errMsg *byte) int32
+	shutdown               func()
+	manualDispatchInit     func()
+	getPipe                func() int32
+	runFrame               func(pipe int32)
+	nextCallback           func(pipe int32, msg *steamCallbackMsg) bool
+	freeLastCallback       func(pipe int32)
+	callResult             func(pipe int32, call uint64, out unsafe.Pointer, size int32, expected int32, failed *bool) bool
+	userStatsInterface     func() uintptr
+	appsInterface          func() uintptr
+	utilsInterface         func() uintptr
+	setAchievement         func(self uintptr, name string) bool
+	getAchievement         func(self uintptr, name string, achieved *bool) bool
+	clearAchievement       func(self uintptr, name string) bool
+	storeStats             func(self uintptr) bool
+	indicateProgress       func(self uintptr, name string, current, max uint32) bool
+	currentGameLanguage    func(self uintptr) string
+	runningOnSteamHardware func(self uintptr) int32 // ESteamHardwareType: 1 is a Steam Deck
 }
 
 // steamLibraryName is the Steamworks API's file name on this system, or ""
@@ -96,14 +103,16 @@ func loadSteam() error {
 		}
 		return fmt.Errorf("Steam needs the Steamworks API, %s: run golib steam-sdk with the Steamworks SDK, then build the game again with golib and --tags steam (%s)", name, why)
 	}
-	for _, f := range []struct {
-		to   any
-		name string
-	}{
+	functions := []steamFunction{
 		{&steam.restartAppIfNecessary, "SteamAPI_RestartAppIfNecessary"},
 		{&steam.initFlat, "SteamAPI_InitFlat"},
-		{&steam.runCallbacks, "SteamAPI_RunCallbacks"},
 		{&steam.shutdown, "SteamAPI_Shutdown"},
+		{&steam.manualDispatchInit, "SteamAPI_ManualDispatch_Init"},
+		{&steam.getPipe, "SteamAPI_GetHSteamPipe"},
+		{&steam.runFrame, "SteamAPI_ManualDispatch_RunFrame"},
+		{&steam.nextCallback, "SteamAPI_ManualDispatch_GetNextCallback"},
+		{&steam.freeLastCallback, "SteamAPI_ManualDispatch_FreeLastCallback"},
+		{&steam.callResult, "SteamAPI_ManualDispatch_GetAPICallResult"},
 		{&steam.userStatsInterface, steamUserStatsInterface},
 		{&steam.appsInterface, steamAppsInterface},
 		{&steam.utilsInterface, steamUtilsInterface},
@@ -113,8 +122,9 @@ func loadSteam() error {
 		{&steam.storeStats, "SteamAPI_ISteamUserStats_StoreStats"},
 		{&steam.indicateProgress, "SteamAPI_ISteamUserStats_IndicateAchievementProgress"},
 		{&steam.currentGameLanguage, "SteamAPI_ISteamApps_GetCurrentGameLanguage"},
-		{&steam.runningOnSteamDeck, "SteamAPI_ISteamUtils_IsSteamRunningOnSteamDeck"},
-	} {
+		{&steam.runningOnSteamHardware, "SteamAPI_ISteamUtils_IsRunningOnSteamHardware"},
+	}
+	for _, f := range append(functions, steamBrowserFunctions()...) {
 		p, err := librarySymbol(handle, f.name)
 		if err != nil || p == 0 {
 			return fmt.Errorf("%s has no %s: it is from a Steamworks SDK other than the one this GoLib calls (see docs/tooling.md#steamworks)", name, f.name)
@@ -168,20 +178,26 @@ func SteamStart(appID uint32, restartThroughSteam bool) (relaunched bool, err er
 		steam.shutdown()
 		return false, errors.New("Steam started without the interfaces this GoLib calls: the Steam client may be too old (see docs/tooling.md#steamworks)")
 	}
+	// Callbacks come through manual dispatch, as plain structures, for the
+	// browser's (steam_browser_desktop.go).
+	steam.manualDispatchInit()
+	steam.pipe = steam.getPipe()
 	steam.running = true
 	return false, nil
 }
 
-// SteamRunCallbacks lets Steam do its work, once a frame.
+// SteamRunCallbacks lets Steam do its work, once a frame, and hands its
+// callbacks to their handlers.
 func SteamRunCallbacks() {
 	if steam.running {
-		steam.runCallbacks()
+		steamDispatch()
 	}
 }
 
 // SteamStop ends Steam, when the game ends.
 func SteamStop() {
 	if steam.running {
+		stopSteamBrowser()
 		steam.running = false
 		steam.shutdown()
 	}
@@ -233,5 +249,5 @@ func SteamLanguage() string {
 
 // SteamOnDeck says whether the game runs on a Steam Deck.
 func SteamOnDeck() bool {
-	return steam.running && steam.runningOnSteamDeck(steam.utils)
+	return steam.running && steam.runningOnSteamHardware(steam.utils) == steamHardwareSteamDeck
 }

@@ -29,7 +29,7 @@ For AI agents writing game code with GoLib, and for anyone who wants the whole f
 | Start in the player's language | `golib.ChooseLanguage`, `golib.SystemLanguages` | [The player's language](#the-players-language) |
 | Show which build the player has | `golib.GameVersion` | [The game's version](#the-games-version) |
 | Talk with a character that answers in its own words, with no connection | `golib.NewLanguageModel`, `model.Reply`, `golib.ChatMessage` | [Language models](#language-models) |
-| Unlock Steam's achievements, start in the language chosen in Steam | `golib.SteamUnlockAchievement`, `golib.SteamLanguage`, built with `--tags steam` | [Steam](#steam) |
+| Unlock Steam's achievements, start in the language chosen in Steam, show a web page such as a stream's player | `golib.SteamUnlockAchievement`, `golib.SteamLanguage`, `golib.NewSteamBrowser`, built with `--tags steam` | [Steam](#steam) |
 | Read a data file | `golib.ReadAsset` | [Files: the assets folder](#files-the-assets-folder) |
 | End the game | `golib.Quit` | [Quitting](#quitting) |
 
@@ -210,6 +210,7 @@ s.world.step(moveX, jump, dt) // the rules see intentions, not keys
 | --- | --- |
 | `Input.KeyDown` | `KeyDown(key Key) bool`: the key is held down. |
 | `Input.KeyPressed` | `KeyPressed(key Key) bool`: the key went down since the previous update; true in one update per press. |
+| `Clipboard` | `Clipboard() string`: the text on the system's clipboard, for a field of the game to paste with Ctrl+V (`KeyDown(KeyLeftControl)` and `KeyPressed(KeyV)`): an address, a code a streamer reads out. `""` when it holds no text, and always in a browser, which gives its clipboard to a page only through a prompt of its own. Call it from `Update`. |
 | `Input.TypedText` | `TypedText() string`: the characters typed since the previous update, as the player's keyboard makes them (its layout, Shift, AltGr and accents applied, so `#`, `ñ` and `é` come right on any keyboard), repeated while a key is held, as in any text box. For names, chat and code typed in a game. Enter, Backspace, the arrows and the other keys that type nothing aren't in it: read them with `KeyPressed`. |
 | `Key` | A keyboard key: one of the constants below. Letters and digits are named after their place on a US keyboard. |
 
@@ -282,6 +283,8 @@ if input.MousePressed(golib.MouseLeft) && s.playButton.Contains(x, y) {
 A game played in a browser on a phone or a tablet is played with fingers. The oldest finger on the screen moves the mouse pointer and holds `MouseLeft` down, so a menu or a button written for the mouse is worked by tapping it, with no touch code at all. Read the fingers themselves for controls a player holds, such as a steering pad or a thrust button, and for two of them at once.
 
 **One build plays both ways.** The same web build is opened on a phone and on a computer, so don't ask what the machine can do: ask `PlayingWithTouch` how the player is playing, and draw on-screen controls only then. It starts true on a phone or a tablet and false everywhere else, a computer with a touch screen included, and from then on it follows the player: a finger turns it on, and the keyboard, the mouse or a gamepad turns it off.
+
+**On Android too.** A game built into an APK by `golib android` reads the same fingers, and `PlayingWithTouch` starts true there. Android's back button or gesture is `KeyEscape`, pressed for one update, so the key that pauses a game or leaves a menu on the desktop does it on a phone, and it doesn't turn `PlayingWithTouch` off. A game that quits when Escape is pressed on its title screen closes the app that way, as players expect. When the player leaves the app, locks the phone or gets a call, the game stops, whatever `Config.PauseUnfocused` says, and is silent until they are back; it comes back as it was, with no code of its own. `OpenURL` opens the link in the phone's browser or mail app, over the game. A game played only with keys or a gamepad, such as `examples/platformer`, needs on-screen controls of its own to be played with fingers. The 3D and rigid bodies work there too, but a phone draws far less than a desktop: `examples/lantern`, with haze, ran at one frame a second on a mid-range phone, so a game chooses lighter settings when `OnAndroid` says it is on a phone, such as no `Environment.Haze` and a lower `Environment.Resolution`, as `examples/lantern` does.
 
 | Name | What it does |
 | --- | --- |
@@ -1768,6 +1771,7 @@ For a game's graphics settings, the window's monitor, size and frame rate, and a
 | `Monitors` | `Monitors() []Monitor`: the monitors connected, as `Run` last looked, once a second. One in a browser, the screen the page is on; none under `golib shot` and in tests. |
 | `CurrentMonitor` | `CurrentMonitor() int`: the monitor the window is on, as an index into `Monitors`; 0 with one monitor, in a browser, and where there is none. |
 | `DisplayScale` | `DisplayScale() float32`: how many of the screen's own pixels, across, one unit of `Monitors`' sizes and of `SetWindowSize` is: 2 on a Mac's Retina screen, where macOS measures in points, 1 on other Macs, on Windows and on Linux, and the browser's `devicePixelRatio` in a browser. Multiply by it to show a window's size in the screen's pixels. 1 under `golib shot` and in tests. |
+| `OnAndroid` | `OnAndroid() bool`: the game runs as an Android app, from `golib android` or `golib dist --android`, on a phone or a tablet, whose graphics card draws far less than a computer's: a 3D game chooses lighter settings there, such as `env.Resolution, env.Haze = 0.5, 0`, as `examples/lantern` does. False in a browser, even on a phone (ask `PlayingWithTouch` how the player plays there), and under `golib shot` and in tests. |
 | `SetMonitor` | `SetMonitor(i int)`: moves the window to monitor `i`: in a window, centered on it at its size; in fullscreen, covering it. On macOS, a game in fullscreen leaves it, moves, and enters it again. An index no monitor has is ignored, and so is the call in a browser. |
 | `SetWindowSize` | `SetWindowSize(width, height int)`: makes the window's drawing area that many pixels, centered on its monitor and no larger than it; in fullscreen, the size it comes back to. The screen keeps its size, and `Run` scales it to fit, unless `Config.WindowScale` makes it this size divided by the scale (the way to offer resolutions) or `Config.FillWindow` gives it the window's shape. The system may make the window smaller, to fit it between its menu bar, taskbar or Dock and the title bar (a 1440-high window on a 2560 by 1440 Mac gets 1296), and with `PixelArt` on a screen of fixed size the screen then drops a whole size, with black borders: offer sizes up to about four fifths of the monitor, as `Run`'s first window is. Ignored in a browser, where the canvas follows the page. |
 | `WindowSize` | `WindowSize() (width, height int)`: the window's drawing area, in the units `SetWindowSize` takes, as `Run` saw it at the start of the last frame. In fullscreen, the size the window had before, which it comes back to; a minimized window keeps the size it had. 0, 0 before `Run` opens the window and under `golib shot`; it keeps its last value after `Run` returns, for a game to save the window when it closes. The canvas's size in a browser. |
@@ -2005,7 +2009,7 @@ A game sold on Steam unlocks Steam's achievements and starts in the language the
 
 To build a game with Steam:
 
-1. Download the Steamworks SDK from [partner.steamgames.com](https://partner.steamgames.com) (Valve's license keeps it out of GoLib's repository) and copy its libraries into the project once: `golib steam-sdk ~/Downloads/steamworks_sdk_164.zip`.
+1. Download the Steamworks SDK from [partner.steamgames.com](https://partner.steamgames.com) (Valve's license keeps it out of GoLib's repository) and copy its libraries into the project once: `golib steam-sdk ~/Downloads/steamworks_sdk_165.zip`.
 2. Give the game's app ID on Steam in `game.json`: `"steamAppID": 480`. 480 is Spacewar, Valve's app for trying the API, until the game has its own.
 3. Build with the tag: `golib run --tags steam`, `golib dist --tags steam`. Debug builds carry the library and `steam_appid.txt`, so Steam knows the game it didn't start; dist builds carry the library, next to the executable or inside the app on macOS, and never `steam_appid.txt` (see [docs/tooling.md](../docs/tooling.md#steamworks)).
 
@@ -2019,6 +2023,15 @@ To build a game with Steam:
 | `SteamAchievementProgress` | `SteamAchievementProgress(id string, current, max int)`: shows Steam's notice of progress toward the achievement, such as 50 of 100 coins. It unlocks nothing: call `SteamUnlockAchievement` when `current` reaches `max`. |
 | `SteamLanguage` | `SteamLanguage() string`: the language the player chose for the game in Steam, by Steam's name for it: `"english"`, `"spanish"`, `"latam"` (Latin American Spanish), `"schinese"` (Simplified Chinese) and so on. `""` without Steam: then follow `SystemLanguages`. |
 | `SteamOnDeck` | `SteamOnDeck() bool`: the game runs on a Steam Deck, for a game that sizes its text or controls for one. |
+| `NewSteamBrowser` | `NewSteamBrowser(width, height int) *SteamBrowser`: a `SteamBrowser`, a web page Steam's own browser draws off the screen, width by height pixels, as an `Image` the game draws where it likes: for what only a page can show, such as the official player of a stream on Twitch or YouTube. It opens no window over the game. Call it once `Run` has started, from a scene. Windows only for now. |
+| `SteamBrowser.Open` | `Open(address string)`: shows the page at an `https://` or `http://` address, now or once Steam has made the browser. The page may then only go to pages on that host, so a link clicked in it can't take the screen elsewhere; links that would open a new window are ignored. |
+| `SteamBrowser.Image` | `Image() *Image`: the page as Steam last drew it, for `Screen.DrawImage`: transparent until it first does. |
+| `SteamBrowser.Painted` | `Painted() bool`: Steam has drawn the page at least once. |
+| `SteamBrowser.Title` | `Title() string`: the page's title, as it last said. |
+| `SteamBrowser.Error` | `Error() error`: why there is no page: no Steam, a build without the tag, a page size out of range, an address that isn't http or https. Nil while all is well. |
+| `SteamBrowser.Mouse` | `Mouse(input *Input, area Rectangle)`: in `Update`, passes the mouse to the page while it is over `area`, where the page is drawn, at any scale: moving, the three buttons and the wheel. A click on the page starts its sound, as in any browser. |
+| `SteamBrowser.Click` | `Click(x, y int)`: clicks the left button at x, y of the page, in its pixels, as a player would. The browser takes it as the player's own click, so a page that starts its player on a click starts it with sound, with no click of the player's. |
+| `SteamBrowser.Close` | `Close()`: closes the page, stops its sound and frees its picture. |
 
 ```go
 // When the player wins, wherever the game is sold:
@@ -2029,6 +2042,13 @@ language := map[string]string{"english": "en", "spanish": "es", "latam": "es"}[g
 if language == "" {
 	language = golib.ChooseLanguage([]string{"en", "es"}, "en")
 }
+
+// A stream's official player, on a panel of the screen (Windows, with Steam):
+stream := golib.NewSteamBrowser(1280, 720)                         // in the scene's constructor
+stream.Open("https://example.com/player.html?channel=someone")
+stream.Mouse(input, golib.Rectangle{X: 40, Y: 120, Width: 1280, Height: 720}) // in Update
+screen.DrawImage(stream.Image(), 40, 120)                           // in Draw
+stream.Close()                                                      // when the scene ends
 ```
 
 - **Call them in every build.** The same game code builds with and without the tag: an itch.io build or a demo without it never reaches Steam, and the calls cost nothing there.
@@ -2036,6 +2056,7 @@ if language == "" {
 - **`Run` starts Steam before the window opens**, as Steam's overlay needs, and stops it when it returns. A dist build that Steam didn't start asks Steam to start it and ends at once, as Valve asks of games sold there: players start it from Steam, and so does `golib run --dist --tags steam`, which ends at once on a machine without Steam.
 - **`golib shot` leaves Steam off**, so its shots repeat and unlock nothing on the developer's account; `SteamError` says so.
 - **Steam Cloud needs no code.** Turn on Steam Auto-Cloud in Steamworks for the folder `SaveData` writes in: `GoLib games/<fileName>` under `WinAppDataRoaming` on Windows, `MacAppSupport` on macOS and `LinuxXdgConfigHome` on Linux, with the pattern `*`.
+- **Steam's browser** (`SteamBrowser`) is Chromium, with H.264, VP9, AV1, AAC and Opus, so it plays Twitch's and YouTube's video (tried on 2026-12-02, Steam's Chrome 126). Their players want a page on a real domain around them (YouTube's error 153, Twitch's `parent`): open a page of the game's own site that holds the player, not the player alone. Copying each picture of the page to the graphics card costs some time a frame, more for a larger page.
 - Leaderboards and Steam's stats aren't in GoLib yet.
 
 ## Files: the assets folder

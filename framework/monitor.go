@@ -3,6 +3,7 @@ package golib
 import (
 	"errors"
 	"math"
+	"runtime"
 	"strings"
 	"sync/atomic"
 
@@ -293,4 +294,20 @@ func (w *window) placeWindow(held bool) {
 		device.SetWindowSize(width, height)
 	}
 	w.moveTo = 0
+}
+
+// OnAndroid reports whether the game runs as an Android app, built by golib
+// android or golib dist --android, on a phone or a tablet. A phone's graphics
+// card draws far less than a computer's, so a 3D game asks it to choose
+// lighter settings there, such as a lower Environment.Resolution and no
+// Environment.Haze:
+//
+//	if golib.OnAndroid() {
+//		env.Resolution, env.Haze = 0.5, 0
+//	}
+//
+// It is false in a browser, even on a phone, where PlayingWithTouch says how
+// the player plays, and false under golib shot and in tests.
+func OnAndroid() bool {
+	return runtime.GOOS == "android"
 }

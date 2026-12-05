@@ -6,11 +6,16 @@
 // and the timers. Everything below it is one backend, chosen when the game is
 // built:
 //
-//	raylib*.go   //go:build !js   raylib on Windows, Linux and macOS
+//	raylib*.go   //go:build !js   raylib on Windows, Linux, macOS and Android
 //	web*.go      //go:build js    WebGL 2 and Web Audio in a browser
 //
 // raylib_darwin.go holds what the window needs on macOS alone, and
-// raylib_other.go the same functions for Windows and Linux. steam*.go call
+// raylib_other.go the same functions for Windows and Linux.
+// raylib_android.go holds what differs on a phone, where raylib is built with
+// cgo and the game is a library Android loads: the screen, the fingers, the
+// back button and the save folder; raylib_desktop.go has the same functions
+// for Windows, Linux and macOS, and fingers.go numbers Android's fingers, in
+// plain Go that tests check on any machine. steam*.go call
 // Valve's Steamworks API in a desktop build with the tag steam, and do
 // nothing in any other build. language_*.go
 // ask each desktop system for its languages: Windows, macOS, and the
@@ -32,9 +37,11 @@
 //     their ID, Width and Height fields are portable; nothing above this
 //     package reads anything else.
 //   - The functions in raylib.go, raylib_draw.go, raylib_audio.go,
-//     raylib_input.go, raylib_gpu.go, raylib_other.go and language_other.go,
-//     with the same behavior. raylib_gpu.go is the 3D's layer, at the level
-//     of a graphics card, with its types in gpu.go (see docs/3d.md).
+//     raylib_input.go, raylib_desktop.go, raylib_gpu.go, raylib_other.go and
+//     language_other.go, with the same behavior, and the constant
+//     EscapeIsBack: whether KeyEscape also means a phone's back button.
+//     raylib_gpu.go is the 3D's layer, at the level of a graphics card, with
+//     its types in gpu.go (see docs/3d.md).
 //
 // The numbers below are the same on every backend, so a game reads the same
 // key wherever it runs. They are GLFW's key codes, which raylib passes on;

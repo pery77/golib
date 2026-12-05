@@ -27,25 +27,33 @@ func (c *cli) dist(options []string) int {
 		return exitCode
 	}
 	var names []string
-	web := false
+	web, android := false, false
 	for _, option := range options {
 		switch {
 		case option == "--web":
 			web = true
+		case option == "--android":
+			android = true
 		case strings.HasPrefix(option, "-"):
 			return c.usage("unknown option for dist: " + option)
 		default:
 			names = append(names, option)
 		}
 	}
+	if web && android {
+		return c.usage("dist builds for the browser or for Android, not both at once: run it twice")
+	}
 	game, exitCode := c.resolveGame("dist", names)
 	if game == "" {
 		return exitCode
 	}
 	c.reportTags()
-	if web {
+	switch {
+	case web:
 		c.distWeb(game)
-	} else {
+	case android:
+		c.distAndroid(game)
+	default:
 		c.distGame(game)
 	}
 	return c.summary("dist")

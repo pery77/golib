@@ -60,6 +60,11 @@ type gameInfo struct {
 	// golib.steamAppID, and which the build tag steam needs (see
 	// docs/tooling.md#steamworks); default: none.
 	SteamAppID uint32 `json:"steamAppID"`
+	// The game's application ID on Android, which names its app on a phone
+	// and on Google Play, such as "com.example.asteroids": words of letters,
+	// digits and underscores, each starting with a letter, joined by dots;
+	// default: org.golib.<the folder name> (see docs/tooling.md#android).
+	AndroidID string `json:"androidID"`
 
 	version      version // Version, parsed
 	versionGiven bool    // game.json has "version"
@@ -140,6 +145,9 @@ func readGameInfo(dir string) (info gameInfo, found bool, err error) {
 	}
 	if err := checkModels(info.Models); err != nil {
 		return info, true, err
+	}
+	if info.AndroidID != "" && !validAndroidID(info.AndroidID) {
+		return info, true, fmt.Errorf(`"androidID" is %q: write words of letters, digits and underscores, each starting with a letter, joined by at least one dot, such as "com.example.asteroids"`, info.AndroidID)
 	}
 	info.version, err = parseVersion(info.Version)
 	return info, true, err

@@ -30,3 +30,27 @@ func SteamStoreStats() bool                                   { return false }
 func SteamAchievementProgress(id string, current, max uint32) {}
 func SteamLanguage() string                                   { return "" }
 func SteamOnDeck() bool                                       { return false }
+
+// Steam's browser, without Steam: there is none.
+
+// SteamBrowserEvents are what package golib does with what a browser says.
+type SteamBrowserEvents struct {
+	Ready     func(call uint64, browser uint32, ok bool)
+	Paint     func(browser uint32, bgra []byte, wide, tall, x, y, w, h int)
+	Navigate  func(browser uint32, url string) bool
+	Title     func(browser uint32, title string)
+	Restarted func(old, browser uint32)
+}
+
+func SetSteamBrowserEvents(events SteamBrowserEvents) {}
+
+// SteamBrowserCreate says why there is no browser.
+func SteamBrowserCreate() (call uint64, err error) { return 0, SteamUnavailable() }
+
+func SteamBrowserRemove(browser uint32)                             {}
+func SteamBrowserLoad(browser uint32, url string)                   {}
+func SteamBrowserSize(browser uint32, w, h int)                     {}
+func SteamBrowserMouseMove(browser uint32, x, y int)                {}
+func SteamBrowserMouseButton(browser uint32, button int, down bool) {}
+func SteamBrowserWheel(browser uint32, delta int)                   {}
+func SteamBrowserFocus(browser uint32, focus bool)                  {}

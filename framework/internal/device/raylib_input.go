@@ -4,15 +4,8 @@ package device
 
 import rl "github.com/gen2brain/raylib-go/raylib"
 
-// IsKeyDown reports whether a key is held down now.
-func IsKeyDown(key int32) bool {
-	return rl.IsKeyDown(key)
-}
-
-// IsKeyPressed reports whether a key went down since the last frame.
-func IsKeyPressed(key int32) bool {
-	return rl.IsKeyPressed(key)
-}
+// The keys, the mouse and the fingers differ on Android: they are in
+// raylib_desktop.go and raylib_android.go.
 
 // TypedText returns the characters typed since the last frame, in order, as
 // the keyboard's layout makes them: Shift, AltGr and dead keys applied.
@@ -22,57 +15,6 @@ func TypedText() string {
 		text = append(text, rune(r))
 	}
 	return string(text)
-}
-
-// IsMouseDown reports whether a mouse button is held down now.
-func IsMouseDown(button int32) bool {
-	return rl.IsMouseButtonDown(rl.MouseButton(button))
-}
-
-// IsMousePressed reports whether a mouse button went down since the last frame.
-func IsMousePressed(button int32) bool {
-	return rl.IsMouseButtonPressed(rl.MouseButton(button))
-}
-
-// MousePosition returns where the mouse pointer is, in window pixels.
-func MousePosition() (x, y float32) {
-	position := rl.GetMousePosition()
-	return position.X, position.Y
-}
-
-// MouseMovement returns how far the mouse moved since the last frame, in the
-// window's units, before any scaling: locked or not, at an edge or not.
-func MouseMovement() (x, y float32) {
-	delta := rl.GetMouseDelta()
-	return delta.X, delta.Y
-}
-
-// MouseInWindow reports whether the mouse pointer is over the window.
-func MouseInWindow() bool {
-	return rl.IsCursorOnScreen()
-}
-
-// MouseWheel returns how far the wheel turned since the last frame.
-func MouseWheel() float32 {
-	return rl.GetMouseWheelMove()
-}
-
-// TouchPoints is always empty on the desktop, and TouchScreen always false.
-// raylib reads the desktop through GLFW, which reports no touch, and raylib
-// fills its own touch point 0 from the mouse instead: passing that on would
-// make every click a finger, and a game that draws its on-screen controls only
-// where there is a touch screen would draw them on every computer. A touch
-// screen on Windows moves the mouse pointer anyway, so those games are played
-// with the mouse there. Games in a browser get the real thing from the web
-// backend.
-func TouchPoints() []TouchPoint {
-	return nil
-}
-
-// TouchScreen reports whether a finger is how this machine is pointed at,
-// which on the desktop it never is: see TouchPoints above.
-func TouchScreen() bool {
-	return false
 }
 
 // GamepadConnected reports whether gamepad number pad is plugged in.
