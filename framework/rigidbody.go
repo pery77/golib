@@ -398,7 +398,11 @@ func (w *PhysicsWorld) sortedIDs() []int {
 // mirror gives Jolt a still or moved body of the world, once Jolt is
 // there, so rigid bodies meet it.
 func (w *PhysicsWorld) mirror(b *physicsBody) {
-	if w.jolt.ID == 0 || b.rigid != nil || b.joltID != device.NoBody || len(b.corners) < 3 {
+	if w.jolt.ID == 0 || b.rigid != nil || b.joltID != device.NoBody {
+		return
+	}
+	b.wait()
+	if len(b.corners) < 3 {
 		return
 	}
 	scale := onesFor(b.transform.Scale)

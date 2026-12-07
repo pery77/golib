@@ -69,6 +69,10 @@ const (
 
 	// A 2D command added after the 3D ones, so their numbers stay.
 	opTextureQuad
+
+	// 3D commands added later, after them all.
+	opResolvePass
+	opAlphaToCoverage
 )
 
 // The blend modes, for opBlend.

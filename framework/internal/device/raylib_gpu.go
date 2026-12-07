@@ -88,6 +88,9 @@ const (
 	glColorBufferBit     = 0x4000
 	glDstColor           = 0x0306
 	glRGBA32F            = 0x8814
+	glMaxSamples         = 0x8D57
+	glSampleAlphaToCov   = 0x809E
+	glMax                = 0x8008
 )
 
 // anisotropy is how many samples a texture takes along a surface seen at a
@@ -124,7 +127,12 @@ var gl struct {
 	RenderbufferStorage, FramebufferRenderbuffer, DeleteRenderbuffers        uintptr
 	Viewport, ClearBufferfv, BlendFuncSeparate, DrawArrays                   uintptr
 	DrawBuffers, ReadBuffer, TexSubImage2D, ColorMask                        uintptr
-	BlitFramebuffer                                                          uintptr
+	BlitFramebuffer, RenderbufferStorageMultisample                          uintptr
+	BlendEquationSeparate                                                    uintptr
+
+	// maxSamples is the most samples a pixel a multisampled target can
+	// take here.
+	maxSamples int32
 
 	// empty is a vertex array with nothing in it, for a triangle over the
 	// whole view whose corners the vertex shader works out.
@@ -179,6 +187,8 @@ func loadGL() {
 		{&gl.DrawBuffers, "glDrawBuffers"}, {&gl.ReadBuffer, "glReadBuffer"},
 		{&gl.TexSubImage2D, "glTexSubImage2D"}, {&gl.ColorMask, "glColorMask"},
 		{&gl.BlitFramebuffer, "glBlitFramebuffer"},
+		{&gl.RenderbufferStorageMultisample, "glRenderbufferStorageMultisample"},
+		{&gl.BlendEquationSeparate, "glBlendEquationSeparate"},
 	} {
 		*f.to = uintptr(rl.GetProcAddress(f.name))
 		if *f.to == 0 {
@@ -189,6 +199,7 @@ func loadGL() {
 	}
 	glCall(gl.GenBuffers, 1, uintptr(unsafe.Pointer(&gl.instances)))
 	glCall(gl.GenVertexArrays, 1, uintptr(unsafe.Pointer(&gl.empty)))
+	glCall(gl.GetIntegerv, glMaxSamples, uintptr(unsafe.Pointer(&gl.maxSamples)))
 	gl.loaded = true
 }
 
@@ -198,10 +209,12 @@ func forgetGL() {
 	gl.loaded = false
 	gl.instances, gl.empty = 0, 0
 	target3D = struct {
-		fbo, color, depth uint32
-		width, height     int32
-		previous          int32
-		viewport          [4]int32
+		fbo, color, depth       uint32
+		width, height           int32
+		samples                 int32
+		msFBO, msColor, msDepth uint32
+		previous                int32
+		viewport                [4]int32
 	}{}
 	passCopy = struct {
 		fbo, color, depth uint32
@@ -211,18 +224,33 @@ func forgetGL() {
 
 // target3D is what a 3D pass draws into: colors in half floats, brighter
 // than white where the light is, and a depth buffer, the size of the target
-// the pass is drawn over. End3D puts it over that target, tonemapped.
+// the pass is drawn over. End3D puts it over that target, tonemapped. With
+// samples above 1 the pass draws into msFBO, whose renderbuffers keep that
+// many samples a pixel, and ResolvePass blends them into color, the texture
+// what comes after reads.
 var target3D struct {
-	fbo, color, depth uint32
-	width, height     int32
-	previous          int32    // the framebuffer the pass is drawn over
-	viewport          [4]int32 // and its viewport
+	fbo, color, depth       uint32
+	width, height           int32
+	samples                 int32    // samples a pixel: 1, or more when multisampled
+	msFBO, msColor, msDepth uint32   // the multisampled framebuffer and its buffers, when samples > 1
+	previous                int32    // the framebuffer the pass is drawn over
+	viewport                [4]int32 // and its viewport
 }
 
-// prepareTarget3D makes target3D width by height, or makes it again at a new
-// size.
-func prepareTarget3D(width, height int32) {
-	if target3D.fbo != 0 && target3D.width == width && target3D.height == height {
+// drawFBO is the framebuffer the pass draws into: the multisampled one, or
+// the one whose color is the pass's picture.
+func drawFBO() uintptr {
+	if target3D.samples > 1 {
+		return uintptr(target3D.msFBO)
+	}
+	return uintptr(target3D.fbo)
+}
+
+// prepareTarget3D makes target3D width by height with samples a pixel, or
+// makes it again at a new size or count.
+func prepareTarget3D(width, height, samples int32) {
+	samples = max(1, min(samples, gl.maxSamples))
+	if target3D.fbo != 0 && target3D.width == width && target3D.height == height && target3D.samples == samples {
 		return
 	}
 	if target3D.fbo != 0 {
@@ -230,7 +258,25 @@ func prepareTarget3D(width, height int32) {
 		glCall(gl.DeleteTextures, 1, uintptr(unsafe.Pointer(&target3D.color)))
 		glCall(gl.DeleteRenderbuffers, 1, uintptr(unsafe.Pointer(&target3D.depth)))
 	}
-	target3D.width, target3D.height = width, height
+	if target3D.msFBO != 0 {
+		glCall(gl.DeleteFramebuffers, 1, uintptr(unsafe.Pointer(&target3D.msFBO)))
+		glCall(gl.DeleteRenderbuffers, 1, uintptr(unsafe.Pointer(&target3D.msColor)))
+		glCall(gl.DeleteRenderbuffers, 1, uintptr(unsafe.Pointer(&target3D.msDepth)))
+		target3D.msFBO, target3D.msColor, target3D.msDepth = 0, 0, 0
+	}
+	target3D.width, target3D.height, target3D.samples = width, height, samples
+	if samples > 1 {
+		glCall(gl.GenRenderbuffers, 1, uintptr(unsafe.Pointer(&target3D.msColor)))
+		glCall(gl.BindRenderbuffer, glRenderbuffer, uintptr(target3D.msColor))
+		glCall(gl.RenderbufferStorageMultisample, glRenderbuffer, uintptr(samples), glRGBA16F, uintptr(width), uintptr(height))
+		glCall(gl.GenRenderbuffers, 1, uintptr(unsafe.Pointer(&target3D.msDepth)))
+		glCall(gl.BindRenderbuffer, glRenderbuffer, uintptr(target3D.msDepth))
+		glCall(gl.RenderbufferStorageMultisample, glRenderbuffer, uintptr(samples), glDepthComponent24, uintptr(width), uintptr(height))
+		glCall(gl.GenFramebuffers, 1, uintptr(unsafe.Pointer(&target3D.msFBO)))
+		glCall(gl.BindFramebuffer, glFramebuffer, uintptr(target3D.msFBO))
+		glCall(gl.FramebufferRenderbuffer, glFramebuffer, glColorAttachment0, glRenderbuffer, uintptr(target3D.msColor))
+		glCall(gl.FramebufferRenderbuffer, glFramebuffer, glDepthAttachment, glRenderbuffer, uintptr(target3D.msDepth))
+	}
 	glCall(gl.GenTextures, 1, uintptr(unsafe.Pointer(&target3D.color)))
 	glCall(gl.ActiveTexture, glTexture0+scratchUnit)
 	glCall(gl.BindTexture, glTexture2D, uintptr(target3D.color))
@@ -292,10 +338,10 @@ func CopyPass() {
 		glCall(gl.FramebufferTexture2D, glFramebuffer, glColorAttachment0, glTexture2D, uintptr(passCopy.color), 0)
 		glCall(gl.FramebufferTexture2D, glFramebuffer, glDepthAttachment, glTexture2D, uintptr(passCopy.depth), 0)
 	}
-	glCall(gl.BindFramebuffer, glReadFramebuffer, uintptr(target3D.fbo))
+	glCall(gl.BindFramebuffer, glReadFramebuffer, drawFBO())
 	glCall(gl.BindFramebuffer, glDrawFramebuffer, uintptr(passCopy.fbo))
 	glCall(gl.BlitFramebuffer, 0, 0, uintptr(w), uintptr(h), 0, 0, uintptr(w), uintptr(h), glColorBufferBit|glDepthBufferBit, glNearest)
-	glCall(gl.BindFramebuffer, glFramebuffer, uintptr(target3D.fbo))
+	glCall(gl.BindFramebuffer, glFramebuffer, drawFBO())
 }
 
 // BindPassCopy makes CopyPass's picture the one a sampler set to
@@ -525,14 +571,16 @@ func UniformLocation(program Program, name string) int32 {
 // raylib's waiting 2D first, and draws what follows into a target of its own,
 // in half floats, width by height, the target's size or smaller, cleared to
 // nothing, with depth testing and back faces culled, blending off. End3D
-// puts it over the 2D, enlarged to cover it.
-func Begin3D(width, height int) {
+// puts it over the 2D, enlarged to cover it. With samples above 1, every
+// pixel keeps that many samples, as many as the graphics card allows, which
+// ResolvePass blends into the pass's picture.
+func Begin3D(width, height, samples int) {
 	loadGL()
 	rl.DrawRenderBatchActive()
 	glCall(gl.GetIntegerv, glFramebufferBinding, uintptr(unsafe.Pointer(&target3D.previous)))
 	glCall(gl.GetIntegerv, glViewportParameter, uintptr(unsafe.Pointer(&target3D.viewport[0])))
-	prepareTarget3D(int32(max(1, width)), int32(max(1, height)))
-	glCall(gl.BindFramebuffer, glFramebuffer, uintptr(target3D.fbo))
+	prepareTarget3D(int32(max(1, width)), int32(max(1, height)), int32(samples))
+	glCall(gl.BindFramebuffer, glFramebuffer, drawFBO())
 	glCall(gl.Viewport, 0, 0, uintptr(target3D.width), uintptr(target3D.height))
 	glCall(gl.DepthMask, 1)
 	nothing, far := [4]float32{}, float32(1)
@@ -602,7 +650,7 @@ func NewShadowMap(width, height int) ShadowMap {
 	glCall(gl.DrawBuffers, 1, uintptr(unsafe.Pointer(&none)))
 	glCall(gl.ReadBuffer, glNone)
 	checkFramebuffer(fmt.Sprintf("a shadow map of %d by %d", width, height))
-	glCall(gl.BindFramebuffer, glFramebuffer, uintptr(target3D.fbo))
+	glCall(gl.BindFramebuffer, glFramebuffer, drawFBO())
 	return m
 }
 
@@ -630,7 +678,7 @@ func BeginShadow(m ShadowMap, x, y, width, height int, clear bool) {
 
 // EndShadow goes back to drawing the pass, after BeginShadow.
 func EndShadow() {
-	glCall(gl.BindFramebuffer, glFramebuffer, uintptr(target3D.fbo))
+	glCall(gl.BindFramebuffer, glFramebuffer, drawFBO())
 	glCall(gl.Viewport, 0, 0, uintptr(target3D.width), uintptr(target3D.height))
 }
 
@@ -652,7 +700,7 @@ func NewWorkTarget(width, height int) WorkTarget {
 	glCall(gl.BindFramebuffer, glFramebuffer, uintptr(t.ID))
 	glCall(gl.FramebufferTexture2D, glFramebuffer, glColorAttachment0, glTexture2D, uintptr(t.texture), 0)
 	checkFramebuffer(fmt.Sprintf("a work target of %d by %d", width, height))
-	glCall(gl.BindFramebuffer, glFramebuffer, uintptr(target3D.fbo))
+	glCall(gl.BindFramebuffer, glFramebuffer, drawFBO())
 	return t
 }
 
@@ -680,7 +728,7 @@ func BeginWork(t WorkTarget, clear bool) {
 // EndWork goes back to drawing the pass, after BeginWork, with depth
 // testing.
 func EndWork() {
-	glCall(gl.BindFramebuffer, glFramebuffer, uintptr(target3D.fbo))
+	glCall(gl.BindFramebuffer, glFramebuffer, drawFBO())
 	glCall(gl.Viewport, 0, 0, uintptr(target3D.width), uintptr(target3D.height))
 	glCall(gl.Enable, glDepthTest)
 }
@@ -696,6 +744,20 @@ func BindWorkTarget(unit int, t WorkTarget) {
 func BindPassPicture(unit int) {
 	glCall(gl.ActiveTexture, glTexture0+uintptr(unit))
 	glCall(gl.BindTexture, glTexture2D, uintptr(target3D.color))
+}
+
+// ResolvePass blends the samples of a multisampled pass into its picture,
+// which BindPassPicture and End3D read: call it once the pass has drawn
+// everything, before them. Without samples it does nothing.
+func ResolvePass() {
+	if target3D.samples <= 1 {
+		return
+	}
+	w, h := uintptr(target3D.width), uintptr(target3D.height)
+	glCall(gl.BindFramebuffer, glReadFramebuffer, uintptr(target3D.msFBO))
+	glCall(gl.BindFramebuffer, glDrawFramebuffer, uintptr(target3D.fbo))
+	glCall(gl.BlitFramebuffer, 0, 0, w, h, 0, 0, w, h, glColorBufferBit, glNearest)
+	glCall(gl.BindFramebuffer, glFramebuffer, drawFBO())
 }
 
 // SetAdditive3D says whether what is drawn next adds its color to what is
@@ -849,6 +911,24 @@ func SetBlend3D(on bool) {
 		glCall(gl.BlendFuncSeparate, glOne, glOneMinusSrcAlpha, glOne, glOneMinusSrcAlpha)
 		glCall(gl.Enable, glBlend)
 	} else {
+		glCall(gl.Disable, glBlend)
+	}
+}
+
+// SetAlphaToCoverage says whether the opacity what is drawn next gives says
+// how many of a multisampled pixel's samples it covers, rather than how
+// see-through it is: the samples it covers take its color, and their
+// opacity becomes the larger of its and what was there, so what is behind
+// it never shows through more than before. Blending is off afterwards.
+func SetAlphaToCoverage(on bool) {
+	if on {
+		glCall(gl.Enable, glSampleAlphaToCov)
+		glCall(gl.BlendEquationSeparate, glFuncAdd, glMax)
+		glCall(gl.BlendFuncSeparate, glOne, glZero, glOne, glOne)
+		glCall(gl.Enable, glBlend)
+	} else {
+		glCall(gl.Disable, glSampleAlphaToCov)
+		glCall(gl.BlendEquationSeparate, glFuncAdd, glFuncAdd)
 		glCall(gl.Disable, glBlend)
 	}
 }

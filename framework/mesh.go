@@ -3,6 +3,7 @@ package golib
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sync"
 
 	"golib/internal/device"
@@ -477,6 +478,13 @@ var loadedMeshes meshList
 type meshList struct {
 	sync.Mutex
 	meshes []*Mesh
+}
+
+// forget takes meshes off the list, for Model.Unload, which frees them.
+func (l *meshList) forget(meshes map[*Mesh]bool) {
+	l.Lock()
+	defer l.Unlock()
+	l.meshes = slices.DeleteFunc(l.meshes, func(m *Mesh) bool { return meshes[m] })
 }
 
 func (l *meshList) add(m *Mesh) {

@@ -95,8 +95,10 @@ type Environment struct {
 	Exposure float32
 
 	// The sun casts shadows, from everything solid onto everything, up to
-	// ShadowDistance meters from the camera: 0 counts as 50. Shadows are
-	// sharpest near the camera. NoShadows turns them off, for a game that
+	// ShadowDistance meters from the camera: 0 counts as 50. They fade out
+	// over the last 15%, by distance from the camera rather than depth along
+	// its view, so where they end doesn't move as the camera turns. Shadows
+	// are sharpest near the camera. NoShadows turns them off, for a game that
 	// needs every frame it can get, or wants the flat look.
 	ShadowDistance float32
 	NoShadows      bool
@@ -130,7 +132,27 @@ type Environment struct {
 	// after End3D stays sharp, and outlines and Blur keep their size on the
 	// screen. 0 counts as 1, and it goes no lower than 0.25.
 	Resolution float32
+
+	// Multisample smooths the edges of the 3D: each pixel on the edge of a
+	// triangle is covered by four samples, which blend into it, so the edge
+	// of a wall against the sky loses its steps, and something thinner than
+	// a pixel, a balcony's railing across the street, stays whole instead of
+	// breaking into dots. The light is worked out once a pixel, so it costs
+	// far less than Config.Antialias, which draws four times the pixels: a
+	// 3D game can leave Config.Antialias off and turn this on. It works with
+	// Resolution, at the pass's size, and with Config.Antialias too, at both
+	// costs. What a material cuts out of its texture, as glTF's MASK does
+	// for railings and leaves, is smoothed too, by how much of each pixel
+	// the cut covers. It takes the place of the 3D's FXAA, which it turns
+	// off, so the picture is sharper inside its edges. A graphics card or
+	// browser that can't take four samples of the pass's format draws it
+	// with as many as it can; with only one, rare, its edges aren't smoothed
+	// at all. Default: off, as games made before it look.
+	Multisample bool
 }
+
+// multisamples is how many samples a pixel Environment.Multisample takes.
+const multisamples = 4
 
 // SetEnvironment sets how the 3D pass begun last is lit, and what shows
 // behind it. Every pass starts with the zero Environment, GoLib's defaults;
@@ -310,6 +332,7 @@ type environmentUniforms struct {
 	blur              int        // halvings the picture is softened by; 0 for none
 	screenReflections bool
 	resolution        float32 // the share of the screen's pixels across the pass is drawn at
+	samples           int     // samples a pixel: 1, or multisamples with Multisample
 }
 
 // The default light: a sun high behind and to the right of a camera facing
@@ -411,6 +434,10 @@ func (e Environment) uniforms() environmentUniforms {
 		if e.Bloom > 0 {
 			u.bloom = e.Bloom
 		}
+	}
+	u.samples = 1
+	if e.Multisample {
+		u.samples = multisamples
 	}
 	u.resolution = 1
 	if e.Resolution > 0 {

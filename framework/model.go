@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"math"
 	"path"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"golib/internal/device"
 	"golib/internal/fbx"
@@ -95,15 +97,127 @@ func (m *Model) call() string {
 	return fmt.Sprintf("golib.NewModel(%q)", m.name)
 }
 
-// Err reads the model, if it has not been read yet, and returns what stopped
-// it from loading: a missing file, a format GoLib doesn't read, or a mistake
-// in the file. It returns nil when the model is ready. Drawing or asking a
-// model that didn't load stops Run with the same mistake, so a game needs
-// Err only to handle it itself, or to check its models in a test.
+// Err reads the model, if it has not been read yet, and decodes its
+// textures, and returns what stopped it from loading: a missing file, a
+// format GoLib doesn't read, or a mistake in the file. It returns nil when
+// the model is ready. Drawing or asking a model that didn't load stops Run
+// with the same mistake, so a game needs Err only to handle it itself, to
+// check its models in a test, or to load a model while the game goes on:
+// Err is safe to call in a goroutine, and does there all a model's loading
+// but putting it on the graphics card, which its first DrawModel does.
+//
+//	// A piece of a city, read in the background as the player nears it:
+//	go func() { piece.Err(); loaded <- piece }()
 func (m *Model) Err() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.prepare()
+	if err := m.prepare(); err != nil {
+		return err
+	}
+	m.decodeTextures()
+	return m.err
+}
+
+// Upload puts the model on the graphics card a piece at a time, a texture
+// or a mesh after another, for about budget, and reports whether all of it
+// is there. Its first DrawModel puts the rest there at once, which for a
+// large model, such as a piece of a city, holds a frame up for a fraction
+// of a second: call Upload in each Update until it reports true, with a few
+// milliseconds each time, and draw the model from then on.
+//
+//	if !s.piece.ready {
+//		s.piece.ready = s.piece.model.Upload(4 * time.Millisecond)
+//	}
+//
+// Read the model first, with Err in a goroutine, as Upload otherwise reads
+// it at once. A piece takes at least its own time, so a large mesh or
+// texture may take longer than budget, and the first frame that draws the
+// model still takes a little longer than the next. Under golib shot and in a
+// Playthrough it puts all of the model there at once, so screenshots
+// repeat. Call it in Update or Draw, never in a goroutine.
+func (m *Model) Upload(budget time.Duration) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.readyToDraw() {
+		return false
+	}
+	start := time.Now()
+	spent := func() bool { return !shotClock.on.Load() && time.Since(start) >= budget }
+	for _, t := range m.textures {
+		if t.gpu.ID == 0 && t.err == nil {
+			t.upload()
+			if spent() {
+				return false
+			}
+		}
+	}
+	for _, part := range m.parts {
+		if part.lightmap != nil && part.lightmap.gpu.ID == 0 {
+			part.lightmap.upload()
+			if spent() {
+				return false
+			}
+		}
+		if part.mesh.gpu.ID == 0 {
+			part.mesh.upload()
+			if spent() {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// Unload frees all the model holds, on the graphics card and in memory: its
+// meshes, its textures, its lightmaps and its light probes. Use it for a
+// model a game won't draw for a while, such as a piece of a large level the
+// player has walked away from. Drawing it or asking it anything afterwards
+// reads its file again, as at first; what was changed on it, with
+// SetMaterialShader, Toon, Outline or Hide, is lost, so change it again, and
+// make an Animator for it again too. What PhysicsWorld.AddModel added stays solid until
+// PhysicsWorld.Remove takes it out. Call Unload in Update, not in Draw.
+func (m *Model) Unload() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.read {
+		return
+	}
+	meshes := map[*Mesh]bool{}
+	textures := map[*texture3D]bool{}
+	for _, t := range m.textures {
+		textures[t] = true
+	}
+	for _, part := range m.parts {
+		meshes[part.mesh] = true
+		if part.lightmap != nil {
+			textures[part.lightmap] = true
+		}
+	}
+	if m.probes != nil {
+		for _, r := range m.probes.reflections {
+			if r.hdri != nil {
+				textures[&r.hdri.texture] = true
+			}
+		}
+		if m.probes.gpu.ID != 0 {
+			device.UnloadDataTexture(m.probes.gpu)
+			m.probes.gpu = device.DataTexture{}
+		}
+		loadedProbes = slices.DeleteFunc(loadedProbes, func(p *lightProbes) bool { return p == m.probes })
+	}
+	loadedMeshes.forget(meshes)
+	for mesh := range meshes {
+		mesh.unload()
+	}
+	loadedTextures.textures = slices.DeleteFunc(loadedTextures.textures, func(t *texture3D) bool { return textures[t] })
+	for t := range textures {
+		t.unload()
+	}
+	m.read, m.err, m.decoded = false, nil, false
+	m.parts, m.textures, m.markers = nil, nil, nil
+	m.lowest, m.upmost = Vector3{}, Vector3{}
+	m.nodes, m.order, m.skins, m.rootSkin, m.animations = nil, nil, nil, 0, nil
+	m.lights, m.probes, m.rest, m.hidden = nil, nil, modelPose{}, nil
 }
 
 // Markers returns the model's markers, in the order of the file's nodes.
@@ -187,6 +301,7 @@ func (m *Model) load() error {
 	materials := make([]*material3D, len(doc.Materials))
 	for i, mat := range doc.Materials {
 		out := &material3D{
+			name:              mat.Name,
 			baseColor:         mat.BaseColor,
 			baseTexture:       texture(mat.BaseColorTexture, false),
 			emissive:          mat.Emissive,
@@ -322,6 +437,29 @@ func (m *Model) load() error {
 	}
 	if len(m.parts) == 0 && len(m.markers) == 0 {
 		return errors.New("the file has nothing in its scene: export it again with the objects selected, or with Include > Selected Objects unticked")
+	}
+	return nil
+}
+
+// SetMaterialShader sets the [Material.Shader] function for the parts of the
+// model that use the named material, leaving their textures and colors in
+// place. An empty source restores the model's usual shading. It returns an
+// error if the model fails to load or has no material with that name.
+func (m *Model) SetMaterialShader(name, source string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.prepare(); err != nil {
+		return err
+	}
+	found := false
+	for _, part := range m.parts {
+		if name != "" && part.material.name == name {
+			part.material.surface = source
+			found = true
+		}
+	}
+	if !found {
+		return fmt.Errorf("%s.SetMaterialShader: no material named %q", m.call(), name)
 	}
 	return nil
 }

@@ -166,6 +166,108 @@ func TestPhysicsFromAModel(t *testing.T) {
 	}
 }
 
+func TestModelsComeAndGoWithoutMakingTheOthersAgain(t *testing.T) {
+	// Pieces of a level, each a floor 2 m a side, added and taken out as a
+	// city streamed around the player is.
+	b := gltf.NewBuilder()
+	square := b.Add("meshes", map[string]any{"primitives": []any{map[string]any{
+		"attributes": map[string]any{
+			"POSITION": b.Floats([]float32{-1, 0, 1, 1, 0, 1, 1, 0, -1, -1, 0, -1}, 3),
+			"NORMAL":   b.Floats([]float32{0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0}, 3),
+		},
+		"indices": b.Indices([]uint16{0, 1, 2, 0, 2, 3}),
+	}}})
+	b.Root(b.Add("nodes", map[string]any{"name": "Piece", "mesh": square}))
+	useAssets(t, map[string][]byte{"models/piece.glb": b.GLB()})
+	piece := NewModel("models/piece.glb")
+
+	w := NewPhysicsWorld()
+	box := w.AddMesh(NewBoxMesh(), Transform{Position: Vector3{X: 10}})
+	first := w.AddModel(piece, Transform{})
+	second := w.AddModel(piece, Transform{Position: Vector3{X: 4, Y: 1}})
+	down := func(x float32) (RayHit, bool) { return w.Raycast(Vector3{X: x, Y: 10}, Vector3{Y: -1}, 20) }
+	if hit, ok := down(0); !ok || hit.Body != first || !within(hit.Position.Y, 0, 1e-4) {
+		t.Errorf("a ray onto the first piece hits %+v, %v, want it at 0", hit, ok)
+	}
+	if hit, ok := down(4); !ok || hit.Body != second || !within(hit.Position.Y, 1, 1e-4) {
+		t.Errorf("a ray onto the second piece hits %+v, %v, want it at 1", hit, ok)
+	}
+	if hit, ok := down(10); !ok || hit.Body != box {
+		t.Errorf("a ray onto the box hits %+v, %v, want the box", hit, ok)
+	}
+	shared := 0
+	for _, c := range w.cellOrder {
+		shared += len(c.tree.triangles)
+	}
+	if shared != 12 {
+		t.Errorf("the squares of still bodies hold %d triangles, want the box's 12 alone: models have trees of their own", shared)
+	}
+
+	// Taking one out and adding another leaves the first's tree as it was.
+	tree := &w.bodies[first].placed.nodes[0]
+	w.Remove(second)
+	third := w.AddModel(piece, Transform{Position: Vector3{X: -4, Y: 2}})
+	if _, ok := down(4); ok {
+		t.Errorf("a ray onto the piece taken out still hits")
+	}
+	if hit, ok := down(-4); !ok || hit.Body != third || !within(hit.Position.Y, 2, 1e-4) {
+		t.Errorf("a ray onto the third piece hits %+v, %v, want it at 2", hit, ok)
+	}
+	if &w.bodies[first].placed.nodes[0] != tree {
+		t.Errorf("the first piece's tree was made again when another piece came and went")
+	}
+
+	// A piece moved, as a lift is, moves with its triangles.
+	w.SetTransform(third, Transform{Position: Vector3{X: -4, Y: 3}})
+	if hit, ok := down(-4); !ok || hit.Body != third || !within(hit.Position.Y, 3, 1e-4) {
+		t.Errorf("a ray onto the moved piece hits %+v, %v, want it at 3", hit, ok)
+	}
+	if lo, hi, ok := w.bounds(); !ok || !within(lo.X, -5, 1e-4) || !within(hi.X, 10.5, 1e-4) {
+		t.Errorf("the world's bounds are %v to %v, %v, want X from -5 to 10.5", lo, hi, ok)
+	}
+}
+
+func TestSmallSolidsComeAndGoASquareAtATime(t *testing.T) {
+	w := NewPhysicsWorld()
+	// Posts along a street 400 m long, a box each, as a level's trunks and
+	// lampposts are.
+	var posts []int
+	for x := float32(0); x < 400; x += 10 {
+		posts = append(posts, w.AddMesh(NewBoxMesh(), Transform{Position: Vector3{X: x, Y: 1}, Scale: Vector3{X: 0.3, Y: 2, Z: 0.3}}))
+	}
+	if hit, ok := w.Raycast(Vector3{X: 200, Y: 10}, Vector3{Y: -1}, 20); !ok || hit.Body != posts[20] || !within(hit.Position.Y, 2, 1e-4) {
+		t.Fatalf("a ray onto the post at 200 m hits %+v, %v, want its top", hit, ok)
+	}
+	far := w.cells[[2]int32{0, 0}]
+	farTree := &far.tree.nodes[0]
+	// Posts taken out and added far away make their own squares again, not
+	// the others.
+	for _, id := range posts[30:] {
+		w.Remove(id)
+	}
+	w.AddMesh(NewBoxMesh(), Transform{Position: Vector3{X: 1000, Y: 1}})
+	if _, ok := w.Raycast(Vector3{X: 350, Y: 10}, Vector3{Y: -1}, 20); ok {
+		t.Error("a ray onto a post taken out still hits")
+	}
+	if hit, ok := w.Raycast(Vector3{X: 1000, Y: 10}, Vector3{Y: -1}, 20); !ok || !within(hit.Position.Y, 1.5, 1e-4) {
+		t.Errorf("a ray onto the box added far away hits %+v, %v", hit, ok)
+	}
+	if &w.cells[[2]int32{0, 0}].tree.nodes[0] != farTree {
+		t.Error("the first square's tree was made again when posts elsewhere came and went")
+	}
+	if _, ok := w.cells[[2]int32{5, 0}]; ok {
+		t.Error("a square whose posts were all taken out is still there")
+	}
+	// A post moved, as a door is, leaves its square.
+	w.SetTransform(posts[0], Transform{Position: Vector3{Y: 1, Z: 5}, Scale: Vector3{X: 0.3, Y: 2, Z: 0.3}})
+	if hit, ok := w.Raycast(Vector3{Y: 10, Z: 5}, Vector3{Y: -1}, 20); !ok || hit.Body != posts[0] {
+		t.Errorf("a ray onto the moved post hits %+v, %v", hit, ok)
+	}
+	if _, ok := w.Raycast(Vector3{Y: 10}, Vector3{Y: -1}, 20); ok {
+		t.Error("a ray where the moved post was still hits")
+	}
+}
+
 func TestCameraAvoidsWalls(t *testing.T) {
 	w, _ := floorWorld()
 	w.AddMesh(NewBoxMesh(), Transform{Position: Vector3{Y: 1, Z: -3}, Scale: Vector3{X: 10, Y: 4, Z: 0.5}})
@@ -497,5 +599,41 @@ func TestCylinderShapeStandsAndRolls(t *testing.T) {
 	}
 	if !within(standing.Mass(), 250*math.Pi*0.16, 0.5) {
 		t.Errorf("a barrel weighs %v kg", standing.Mass())
+	}
+}
+
+// TestSelectHalfSplitsAtTheMiddle checks that the tree's split puts the
+// triangles nearer the low end first, with many equal centers among them, and
+// moves them the same way every time.
+func TestSelectHalfSplitsAtTheMiddle(t *testing.T) {
+	made := func() []physicsTriangle {
+		var tris []physicsTriangle
+		seed := uint32(7)
+		for i := range 5001 {
+			seed = seed*1664525 + 1013904223
+			x := float32(seed%97) - 40 // many triangles share a center
+			tris = append(tris, physicsTriangle{a: Vector3{X: x}, b: Vector3{X: x, Y: 1}, c: Vector3{X: x, Z: 1}, body: i})
+		}
+		return tris
+	}
+	for _, k := range []int{1, 2500, 5000} {
+		tris := made()
+		selectHalf(tris, k, 0)
+		highest := float32(math.Inf(-1))
+		for _, tr := range tris[:k] {
+			highest = max(highest, tr.center(0))
+		}
+		for _, tr := range tris[k:] {
+			if tr.center(0) < highest {
+				t.Fatalf("k %d: a triangle at %v after one at %v", k, tr.center(0), highest)
+			}
+		}
+		again := made()
+		selectHalf(again, k, 0)
+		for i := range tris {
+			if tris[i].body != again[i].body {
+				t.Fatalf("k %d: a different order the second time, at %d", k, i)
+			}
+		}
 	}
 }

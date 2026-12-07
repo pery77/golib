@@ -30,6 +30,9 @@ window.golib = (function () {
 	// A 2D command added after the 3D ones, so their numbers stay.
 	const TEXTURE_QUAD = 50;
 
+	// 3D commands added later, after them all.
+	const RESOLVE_PASS = 51, ALPHA_TO_COVERAGE = 52;
+
 	// The vertex layouts of 3D meshes, as gpu.go defines them, and how many
 	// floats an instance of a lit mesh takes: its matrix and its tint.
 	const LAYOUT_LIT = 0, LAYOUT_COLORED = 1, LAYOUT_SKINNED = 2, LAYOUT_LIGHTMAPPED = 3, INSTANCE_FLOATS = 20;
@@ -379,8 +382,26 @@ void main() {
 					i += 7;
 					break;
 				case BEGIN_3D:
-					begin3D(c[i], c[i + 1]);
-					i += 2;
+					begin3D(c[i], c[i + 1], c[i + 2]);
+					i += 3;
+					break;
+				case RESOLVE_PASS:
+					resolvePass();
+					break;
+				case ALPHA_TO_COVERAGE:
+					if (c[i] !== 0) {
+						// The samples it covers take its color; their opacity
+						// becomes the larger of its and what was there.
+						gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+						gl.blendEquationSeparate(gl.FUNC_ADD, gl.MAX);
+						gl.blendFuncSeparate(gl.ONE, gl.ZERO, gl.ONE, gl.ONE);
+						gl.enable(gl.BLEND);
+					} else {
+						gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+						gl.blendEquation(gl.FUNC_ADD);
+						gl.disable(gl.BLEND);
+					}
+					i += 1;
 					break;
 				case END_3D:
 					end3D(c[i]);
@@ -404,7 +425,7 @@ void main() {
 					break;
 				}
 				case END_SHADOW:
-					gl.bindFramebuffer(gl.FRAMEBUFFER, pass3D.framebuffer);
+					gl.bindFramebuffer(gl.FRAMEBUFFER, drawFramebuffer());
 					gl.viewport(0, 0, pass3D.width, pass3D.height);
 					break;
 				case BIND_SHADOW_MAP: {
@@ -426,7 +447,7 @@ void main() {
 					break;
 				}
 				case END_WORK:
-					gl.bindFramebuffer(gl.FRAMEBUFFER, pass3D.framebuffer);
+					gl.bindFramebuffer(gl.FRAMEBUFFER, drawFramebuffer());
 					gl.viewport(0, 0, pass3D.width, pass3D.height);
 					gl.enable(gl.DEPTH_TEST);
 					break;
@@ -1085,25 +1106,63 @@ void main() {
 	// pass3D is what a 3D pass draws into: colors in half floats where the
 	// browser can render into them, a depth buffer, the size of the target
 	// the pass is drawn over. end3D puts it over that target, tonemapped.
-	const pass3D = { framebuffer: null, color: null, depth: null, width: 0, height: 0, float: undefined };
+	// With samples above 1 the pass draws into msFramebuffer, whose
+	// renderbuffers keep that many samples a pixel, and resolvePass blends
+	// them into color, the texture what comes after reads.
+	const pass3D = {
+		framebuffer: null, color: null, depth: null, width: 0, height: 0, float: undefined,
+		samples: 1, msFramebuffer: null, msColor: null, msDepth: null, maxSamples: undefined,
+	};
 	let emptyArray = null; // a vertex array with nothing, for a triangle over the whole view
 
-	function preparePass3D(width, height) {
-		if (pass3D.framebuffer && pass3D.width === width && pass3D.height === height) return;
+	// drawFramebuffer is the framebuffer the pass draws into.
+	function drawFramebuffer() {
+		return pass3D.samples > 1 ? pass3D.msFramebuffer : pass3D.framebuffer;
+	}
+
+	function preparePass3D(width, height, samples) {
 		if (pass3D.float === undefined) pass3D.float = !!gl.getExtension('EXT_color_buffer_float');
+		const format = pass3D.float ? gl.RGBA16F : gl.RGBA8;
+		if (pass3D.maxSamples === undefined) {
+			// The most samples both the color and the depth can keep, asked
+			// once.
+			const most = f => Math.max(1, ...(gl.getInternalformatParameter(gl.RENDERBUFFER, f, gl.SAMPLES) || [1]));
+			pass3D.maxSamples = Math.min(most(format), most(gl.DEPTH_COMPONENT24));
+		}
+		samples = Math.max(1, Math.min(samples, pass3D.maxSamples));
+		if (pass3D.framebuffer && pass3D.width === width && pass3D.height === height && pass3D.samples === samples) return;
 		if (!emptyArray) emptyArray = gl.createVertexArray();
 		if (pass3D.framebuffer) {
 			gl.deleteFramebuffer(pass3D.framebuffer);
 			gl.deleteTexture(pass3D.color);
 			gl.deleteRenderbuffer(pass3D.depth);
 		}
+		if (pass3D.msFramebuffer) {
+			gl.deleteFramebuffer(pass3D.msFramebuffer);
+			gl.deleteRenderbuffer(pass3D.msColor);
+			gl.deleteRenderbuffer(pass3D.msDepth);
+			pass3D.msFramebuffer = pass3D.msColor = pass3D.msDepth = null;
+		}
 		pass3D.width = width;
 		pass3D.height = height;
+		pass3D.samples = samples;
+		if (samples > 1) {
+			pass3D.msColor = gl.createRenderbuffer();
+			gl.bindRenderbuffer(gl.RENDERBUFFER, pass3D.msColor);
+			gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, format, width, height);
+			pass3D.msDepth = gl.createRenderbuffer();
+			gl.bindRenderbuffer(gl.RENDERBUFFER, pass3D.msDepth);
+			gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, width, height);
+			pass3D.msFramebuffer = gl.createFramebuffer();
+			gl.bindFramebuffer(gl.FRAMEBUFFER, pass3D.msFramebuffer);
+			gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, pass3D.msColor);
+			gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, pass3D.msDepth);
+		}
 		pass3D.color = gl.createTexture();
 		gl.activeTexture(gl.TEXTURE7);
 		gl.bindTexture(gl.TEXTURE_2D, pass3D.color);
 		if (pass3D.float) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.HALF_FLOAT, null);
-		else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+		else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
 		// Smoothed, for what reads between its texels: the glow's first
 		// step, and the compose shader smoothing edges.
 		clampAndFilter(gl.LINEAR);
@@ -1137,7 +1196,7 @@ void main() {
 			passCopy.color = gl.createTexture();
 			gl.bindTexture(gl.TEXTURE_2D, passCopy.color);
 			if (pass3D.float) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
-			else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+			else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
 			clampAndFilter(gl.LINEAR);
 			passCopy.depth = gl.createTexture();
 			gl.bindTexture(gl.TEXTURE_2D, passCopy.depth);
@@ -1151,10 +1210,21 @@ void main() {
 			gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, passCopy.depth, 0);
 			boundTexture = -1;
 		}
-		gl.bindFramebuffer(gl.READ_FRAMEBUFFER, pass3D.framebuffer);
+		gl.bindFramebuffer(gl.READ_FRAMEBUFFER, drawFramebuffer());
 		gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, passCopy.framebuffer);
 		gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
-		gl.bindFramebuffer(gl.FRAMEBUFFER, pass3D.framebuffer);
+		gl.bindFramebuffer(gl.FRAMEBUFFER, drawFramebuffer());
+	}
+
+	// resolvePass blends the samples of a multisampled pass into its
+	// picture, which the glow, the blur and end3D read.
+	function resolvePass() {
+		if (pass3D.samples <= 1) return;
+		const w = pass3D.width, h = pass3D.height;
+		gl.bindFramebuffer(gl.READ_FRAMEBUFFER, pass3D.msFramebuffer);
+		gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, pass3D.framebuffer);
+		gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+		gl.bindFramebuffer(gl.FRAMEBUFFER, drawFramebuffer());
 	}
 
 	// Shadow maps: depth textures sampled with comparison, each with a
@@ -1496,10 +1566,10 @@ void main() {
 
 	// begin3D starts a pass width by height, the size of the target it is
 	// drawn over or smaller: end3D enlarges it to cover that target.
-	function begin3D(width, height) {
+	function begin3D(width, height, samples) {
 		flush();
-		preparePass3D(Math.max(1, width), Math.max(1, height));
-		gl.bindFramebuffer(gl.FRAMEBUFFER, pass3D.framebuffer);
+		preparePass3D(Math.max(1, width), Math.max(1, height), samples);
+		gl.bindFramebuffer(gl.FRAMEBUFFER, drawFramebuffer());
 		gl.viewport(0, 0, pass3D.width, pass3D.height);
 		gl.enable(gl.DEPTH_TEST);
 		gl.depthFunc(gl.LEQUAL);

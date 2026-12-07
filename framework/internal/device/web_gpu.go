@@ -108,8 +108,15 @@ func UniformLocation(program Program, name string) int32 {
 // them, width by height, the target's size or smaller, cleared to nothing,
 // with depth testing and back faces culled, blending off. End3D puts it over
 // the 2D, enlarged to cover it.
-func Begin3D(width, height int) {
-	push(opBegin3D, float32(width), float32(height))
+func Begin3D(width, height, samples int) {
+	push(opBegin3D, float32(width), float32(height), float32(samples))
+}
+
+// ResolvePass blends the samples of a multisampled pass into its picture,
+// which BindPassPicture and End3D read: call it once the pass has drawn
+// everything, before them. Without samples it does nothing.
+func ResolvePass() {
+	push(opResolvePass)
 }
 
 // End3D ends the pass Begin3D started: it draws the pass's picture over the
@@ -181,6 +188,15 @@ func EndWork() {
 // BindWorkTarget makes t's picture the one a sampler set to unit reads.
 func BindWorkTarget(unit int, t WorkTarget) {
 	push(opBindWorkTarget, float32(unit), float32(t.ID))
+}
+
+// SetAlphaToCoverage says whether the opacity what is drawn next gives says
+// how many of a multisampled pixel's samples it covers, rather than how
+// see-through it is: the samples it covers take its color, and their
+// opacity becomes the larger of its and what was there, so what is behind
+// it never shows through more than before. Blending is off afterwards.
+func SetAlphaToCoverage(on bool) {
+	push(opAlphaToCoverage, onOff(on))
 }
 
 // BindPassPicture makes what the pass has drawn so far the picture a

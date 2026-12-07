@@ -37,19 +37,21 @@ type cascades struct {
 // meters, the sun shining along sun.
 func cascadesFor(camera *Camera3D, sun Vector3, distance float32) cascades {
 	view, projection := camera.matrices()
-	inverse := projection.mul(view).inverse()
+	toWorld := view.inverse()
 	near, far := camera.depthRange()
 	reach := min(distance, far)
-	var nearCorners, farCorners [4]Vector3
-	for i, c := range [4][2]float32{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}} {
-		nearCorners[i] = inverse.transformPoint(Vector3{X: c[0], Y: c[1], Z: -1})
-		farCorners[i] = inverse.transformPoint(Vector3{X: c[0], Y: c[1], Z: 1})
-	}
+	// The corners of the view at depth, in the camera's own space, worked
+	// out from its projection rather than by undoing it, which loses
+	// centimetres out at a far plane kilometres away: the slices' sizes
+	// then come out the same in every frame, and so do their texels.
 	at := func(depth float32) [4]Vector3 {
-		t := (depth - near) / (far - near)
+		across, up := 1/projection[0], 1/projection[5]
+		if !camera.Orthographic {
+			across, up = across*depth, up*depth
+		}
 		var out [4]Vector3
-		for i := range out {
-			out[i] = nearCorners[i].Lerp(farCorners[i], t)
+		for i, c := range [4][2]float32{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}} {
+			out[i] = Vector3{X: c[0] * across, Y: c[1] * up, Z: -depth}
 		}
 		return out
 	}
@@ -65,25 +67,29 @@ func cascadesFor(camera *Camera3D, sun Vector3, distance float32) cascades {
 
 		first, last := at(start), at(end)
 		corners := append(first[:], last[:]...)
-		var center Vector3
+		var middle Vector3
 		for _, p := range corners {
-			center = center.Add(p)
+			middle = middle.Add(p)
 		}
-		center = center.Scale(1 / float32(len(corners)))
+		middle = middle.Scale(1 / float32(len(corners)))
 		var radius float32
 		for _, p := range corners {
-			radius = max(radius, p.Distance(center))
+			radius = max(radius, p.Distance(middle))
 		}
 		radius = float32(math.Ceil(float64(radius)*16) / 16)
+		center := toWorld.transformPoint(middle)
 		texel := 2 * radius / shadowResolution
 		c.texels[k] = texel
 
 		lightView := lookAtMatrix(center.Sub(sun.Scale(radius+shadowReach)), center)
 		// Move by whole texels only, so shadows don't crawl as the camera
-		// moves.
-		middle := lightView.transformPoint(center)
-		lightView[12] += float32(math.Round(float64(middle.X/texel)))*texel - middle.X
-		lightView[13] += float32(math.Round(float64(middle.Y/texel)))*texel - middle.Y
+		// moves or turns: the view's shift across and up is rounded to
+		// texels, so every point of the world stays at the same place in
+		// its texel and only ever moves by whole ones. (The slice's center
+		// is always straight ahead of the sun's eye, so rounding where it
+		// lands would change nothing.)
+		lightView[12] = float32(math.Round(float64(lightView[12]/texel))) * texel
+		lightView[13] = float32(math.Round(float64(lightView[13]/texel))) * texel
 		lightProjection := orthographicMatrix(2*radius, 1, 0.1, 2*radius+2*shadowReach)
 		c.viewProjections[k] = lightProjection.mul(lightView)
 		start = end

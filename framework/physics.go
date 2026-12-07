@@ -32,7 +32,20 @@ type PhysicsWorld struct {
 
 	bodies map[int]*physicsBody
 	next   int
-	still  bvh // what never moves, made again only when it changes
+	// What AddMesh added and never moved, in squares of the ground,
+	// cellSize meters a side, by where the middle of each body's box is:
+	// each square has a tree of its own, made again only when a body comes
+	// into it or leaves it, so the many small solids of a level streamed
+	// around the player come and go a square at a time.
+	cells      map[[2]int32]*stillCell
+	cellOrder  []*stillCell // the same order every time, so questions answer alike
+	cellsDirty bool         // a square was made or emptied
+	// What AddModel added, still, by number: each has a tree of its own,
+	// made in the background from when it is added, so a level added or
+	// taken out piece by piece, as a city streamed around the player is,
+	// doesn't make the others' trees again.
+	own      []int
+	ownDirty bool // a body with its own tree was added or taken out
 	// What moves, lifts and rigid bodies, by number: each has its own box,
 	// and its own tree, made again when a question reaches it after it
 	// moved, so bodies at rest cost nothing.
@@ -48,6 +61,18 @@ type PhysicsWorld struct {
 	// many times Update has run, which says which have stopped moving.
 	characters []*joltCharacter
 	updates    int
+}
+
+// cellSize is how many meters a side the squares of a PhysicsWorld's still
+// bodies are.
+const cellSize = 64
+
+// stillCell is one square of a PhysicsWorld's still bodies: their numbers,
+// and their triangles in a tree.
+type stillCell struct {
+	key  [2]int32
+	ids  []int
+	tree bvh
 }
 
 // bvh is a tree of boxes the triangles of some of the world's bodies are
@@ -81,6 +106,41 @@ type physicsBody struct {
 	cornersLo       Vector3 // the box around corners, in its own space
 	cornersHi       Vector3
 	cornersBoxed    bool
+
+	cell *stillCell // the square a still body AddMesh added is in, or nil
+
+	// A still body AddModel added has its own tree, placed, made in the
+	// background: ready closes when corners, placed and the box around
+	// corners are made, and nothing else reads them before. Until then its
+	// box is the model's bounds, placed.
+	own   bool
+	ready chan struct{}
+}
+
+// wait waits until the background work on b, if any, is done, so its
+// corners and its tree can be read.
+func (b *physicsBody) wait() {
+	if b.ready == nil {
+		return
+	}
+	<-b.ready
+	b.ready = nil
+	b.placedOK, b.boxOK = true, false
+}
+
+// done reports whether the background work on b, if any, is done, and
+// takes its results if so.
+func (b *physicsBody) done() bool {
+	if b.ready == nil {
+		return true
+	}
+	select {
+	case <-b.ready:
+		b.wait()
+		return true
+	default:
+		return false
+	}
 }
 
 // moveTo puts the body at place, remembering where it was.
@@ -129,7 +189,10 @@ func NewPhysicsWorld() *PhysicsWorld {
 }
 
 // AddMesh adds mesh, placed by transform, as solid, and returns its number:
-// what RayHit.Body says, and what Remove and SetTransform take.
+// what RayHit.Body says, and what Remove and SetTransform take. Meshes are
+// kept in squares of the ground 64 meters a side, each with a tree of its
+// own, so adding or removing one makes only its square's tree again: the
+// many small solids of a level streamed in pieces come and go cheaply.
 func (w *PhysicsWorld) AddMesh(mesh *Mesh, transform Transform) int {
 	if mesh == nil {
 		reportError(errors.New("golib: PhysicsWorld.AddMesh got a nil mesh: make one with golib.NewBoxMesh or another New...Mesh"))
@@ -142,23 +205,37 @@ func (w *PhysicsWorld) AddMesh(mesh *Mesh, transform Transform) int {
 // solid, and returns its number. A mesh whose object has the custom
 // property collide set to false in Blender is left out: water, grass, the
 // leaves of a tree.
+//
+// The model gets a tree of its own, made in the background, so adding and
+// removing models, such as the pieces of a large level streamed in and out
+// around the player, doesn't hold the game up: a question that reaches the
+// model before its tree is made waits for it. Load the model first, with
+// Err in a goroutine, for AddModel itself to take no time. A world with
+// rigid bodies waits for the tree in AddModel, as Jolt gets a copy of it.
 func (w *PhysicsWorld) AddModel(model *Model, transform Transform) int {
 	if model == nil {
 		reportError(errors.New("golib: PhysicsWorld.AddModel got a nil model: make one with golib.NewModel"))
 		return 0
 	}
+	type piece struct {
+		mesh   *Mesh
+		place  matrix
+		joints []float32
+	}
 	model.mu.Lock()
 	err := model.prepare()
-	var corners []Vector3
+	var pieces []piece
+	var modelLo, modelHi Vector3
 	if err == nil {
+		modelLo, modelHi = model.lowest, model.upmost
 		for _, part := range model.parts {
 			if model.nodes[part.node].extras["collide"] == "false" {
 				continue
 			}
 			if part.skin >= 0 {
-				corners = meshCorners(part.mesh, identityMatrix(), model.rest.joints[part.skin])
+				pieces = append(pieces, piece{part.mesh, identityMatrix(), model.rest.joints[part.skin]})
 			} else {
-				corners = append(corners, meshCorners(part.mesh, model.rest.globals[part.node], nil)...)
+				pieces = append(pieces, piece{part.mesh, model.rest.globals[part.node], nil})
 			}
 		}
 	}
@@ -167,7 +244,36 @@ func (w *PhysicsWorld) AddModel(model *Model, transform Transform) int {
 		reportError(err)
 		return 0
 	}
-	return w.add(corners, transform)
+	id := w.next
+	w.next++
+	b := &physicsBody{place: transform.matrix(), transform: transform, joltID: device.NoBody, own: true, ready: make(chan struct{})}
+	// Until its tree is made, the model's bounds, placed, are its box: what
+	// a question passes it by.
+	b.lo, b.hi = placedBox(b.place, modelLo, modelHi)
+	b.boxOK = true
+	w.bodies[id] = b
+	w.ownDirty = true
+	go func() {
+		// A model's meshes don't change once it is read, and the body's
+		// place doesn't until wait, so this reads them alone.
+		var corners []Vector3
+		for _, p := range pieces {
+			corners = append(corners, meshCorners(p.mesh, p.place, p.joints)...)
+		}
+		b.corners = corners
+		b.placed.triangles = b.placeTriangles(id, nil)
+		b.placed.sort()
+		if len(corners) > 0 {
+			b.cornersLo, b.cornersHi = corners[0], corners[0]
+		}
+		for _, c := range corners {
+			b.cornersLo, b.cornersHi = lowest(b.cornersLo, c), highest(b.cornersHi, c)
+		}
+		b.cornersBoxed = true
+		close(b.ready)
+	}()
+	w.mirror(b)
+	return id
 }
 
 // meshCorners returns the corners of mesh's triangles, placed by place, or
@@ -202,9 +308,44 @@ func (w *PhysicsWorld) add(corners []Vector3, transform Transform) int {
 	w.next++
 	b := &physicsBody{corners: corners, place: transform.matrix(), transform: transform, joltID: device.NoBody}
 	w.bodies[id] = b
-	w.still.dirty = true
+	w.enter(id, b)
 	w.mirror(b)
 	return id
+}
+
+// enter puts the still body b, numbered id, into the square its box's
+// middle is in.
+func (w *PhysicsWorld) enter(id int, b *physicsBody) {
+	lo, hi := b.box()
+	middle := lo.Add(hi).Scale(0.5)
+	key := [2]int32{int32(math.Floor(float64(middle.X / cellSize))), int32(math.Floor(float64(middle.Z / cellSize)))}
+	if w.cells == nil {
+		w.cells = map[[2]int32]*stillCell{}
+	}
+	c := w.cells[key]
+	if c == nil {
+		c = &stillCell{key: key}
+		w.cells[key] = c
+		w.cellsDirty = true
+	}
+	c.ids = append(c.ids, id)
+	c.tree.dirty = true
+	b.cell = c
+}
+
+// leave takes the still body b, numbered id, out of its square.
+func (w *PhysicsWorld) leave(id int, b *physicsBody) {
+	c := b.cell
+	if c == nil {
+		return
+	}
+	b.cell = nil
+	c.ids = slices.DeleteFunc(c.ids, func(i int) bool { return i == id })
+	c.tree.dirty = true
+	if len(c.ids) == 0 {
+		delete(w.cells, c.key)
+		w.cellsDirty = true
+	}
 }
 
 // Remove takes the body numbered id out of the world: a door opened, a
@@ -222,15 +363,13 @@ func (w *PhysicsWorld) Remove(id int) {
 		device.RemovePhysicsBody(w.jolt, b.joltID)
 	}
 	delete(w.bodies, id)
-	w.changed(b)
-}
-
-// changed marks what must be made again after b was added or taken out.
-func (w *PhysicsWorld) changed(b *physicsBody) {
-	if b.moving || b.rigid != nil {
+	switch {
+	case b.moving || b.rigid != nil:
 		w.movingDirty = true
-	} else {
-		w.still.dirty = true
+	case b.own:
+		w.ownDirty = true
+	default:
+		w.leave(id, b)
 	}
 }
 
@@ -245,8 +384,15 @@ func (w *PhysicsWorld) SetTransform(id int, transform Transform) {
 		return
 	}
 	if !b.moving {
+		b.wait()
 		b.moving = true
-		w.still.dirty, w.movingDirty = true, true
+		if b.own {
+			b.own = false
+			w.ownDirty, w.movingDirty = true, true
+		} else {
+			w.leave(id, b)
+			w.movingDirty = true
+		}
 		if b.joltID != device.NoBody && w.jolt.ID != 0 {
 			// Still in Jolt until now: moved by the game from here on.
 			device.RemovePhysicsBody(w.jolt, b.joltID)
@@ -273,22 +419,41 @@ func (w *PhysicsWorld) build() {
 		}
 		slices.Sort(w.moving) // the same order every time, so questions answer alike
 	}
-	if !w.still.dirty {
-		return
-	}
-	w.still.dirty = false
-	ids := make([]int, 0, len(w.bodies))
-	for id, b := range w.bodies {
-		if !b.moving && b.rigid == nil {
-			ids = append(ids, id)
+	if w.ownDirty {
+		w.ownDirty = false
+		w.own = w.own[:0]
+		for id, b := range w.bodies {
+			if b.own && !b.moving && b.rigid == nil {
+				w.own = append(w.own, id)
+			}
 		}
+		slices.Sort(w.own)
 	}
-	slices.Sort(ids)
-	w.still.triangles = w.still.triangles[:0]
-	for _, id := range ids {
-		w.still.triangles = w.bodies[id].placeTriangles(id, w.still.triangles)
+	if w.cellsDirty {
+		w.cellsDirty = false
+		w.cellOrder = w.cellOrder[:0]
+		for _, c := range w.cells {
+			w.cellOrder = append(w.cellOrder, c)
+		}
+		slices.SortFunc(w.cellOrder, func(p, q *stillCell) int {
+			if p.key[0] != q.key[0] {
+				return int(p.key[0]) - int(q.key[0])
+			}
+			return int(p.key[1]) - int(q.key[1])
+		})
 	}
-	w.still.sort()
+	for _, c := range w.cellOrder {
+		if !c.tree.dirty {
+			continue
+		}
+		c.tree.dirty = false
+		slices.Sort(c.ids)
+		c.tree.triangles = c.tree.triangles[:0]
+		for _, id := range c.ids {
+			c.tree.triangles = w.bodies[id].placeTriangles(id, c.tree.triangles)
+		}
+		c.tree.sort()
+	}
 }
 
 // placeTriangles appends b's triangles, where it is, to triangles.
@@ -321,7 +486,7 @@ func (t *bvh) sort() {
 // corners in its own space, placed, which is all a question needs to pass
 // it by.
 func (b *physicsBody) box() (lo, hi Vector3) {
-	if b.boxOK {
+	if !b.done() || b.boxOK {
 		return b.lo, b.hi
 	}
 	if !b.cornersBoxed {
@@ -333,7 +498,13 @@ func (b *physicsBody) box() (lo, hi Vector3) {
 			b.cornersLo, b.cornersHi = lowest(b.cornersLo, c), highest(b.cornersHi, c)
 		}
 	}
-	l, h := b.cornersLo, b.cornersHi
+	b.lo, b.hi = placedBox(b.place, b.cornersLo, b.cornersHi)
+	b.boxOK = true
+	return b.lo, b.hi
+}
+
+// placedBox returns the box around the box from l to h placed by place.
+func placedBox(place matrix, l, h Vector3) (lo, hi Vector3) {
 	for i := range 8 {
 		corner := Vector3{X: l.X, Y: l.Y, Z: l.Z}
 		if i&1 != 0 {
@@ -345,25 +516,33 @@ func (b *physicsBody) box() (lo, hi Vector3) {
 		if i&4 != 0 {
 			corner.Z = h.Z
 		}
-		p := b.place.transformPoint(corner)
+		p := place.transformPoint(corner)
 		if i == 0 {
-			b.lo, b.hi = p, p
+			lo, hi = p, p
 		}
-		b.lo, b.hi = lowest(b.lo, p), highest(b.hi, p)
+		lo, hi = lowest(lo, p), highest(hi, p)
 	}
-	b.boxOK = true
-	return b.lo, b.hi
+	return lo, hi
 }
 
 // bounds returns the box around everything in the world, and false when it
 // is empty.
 func (w *PhysicsWorld) bounds() (lo, hi Vector3, ok bool) {
 	w.build()
-	if len(w.still.nodes) > 0 {
-		lo, hi, ok = w.still.nodes[0].lo, w.still.nodes[0].hi, true
+	for _, c := range w.cellOrder {
+		if len(c.tree.nodes) == 0 {
+			continue
+		}
+		l, h := c.tree.nodes[0].lo, c.tree.nodes[0].hi
+		if !ok {
+			lo, hi, ok = l, h, true
+			continue
+		}
+		lo, hi = lowest(lo, l), highest(hi, h)
 	}
-	for _, id := range w.moving {
+	for _, id := range slices.Concat(w.own, w.moving) {
 		b := w.bodies[id]
+		b.wait() // its exact box
 		if len(b.corners) == 0 {
 			continue
 		}
@@ -379,7 +558,8 @@ func (w *PhysicsWorld) bounds() (lo, hi Vector3, ok bool) {
 
 // split makes node the box around triangles first to first+count, and,
 // when there are more than a few, splits them in two along the box's
-// longest side.
+// longest side: the half nearer its low end and the half nearer its high
+// end, by the triangles' centers.
 func (w *bvh) split(node, first, count int) {
 	lo, hi := w.triangles[first].bounds()
 	for _, t := range w.triangles[first+1 : first+count] {
@@ -391,29 +571,80 @@ func (w *bvh) split(node, first, count int) {
 		return
 	}
 	size := hi.Sub(lo)
-	axis := func(v Vector3) float32 { return v.X }
+	axis := 0
 	if size.Y > size.X && size.Y >= size.Z {
-		axis = func(v Vector3) float32 { return v.Y }
+		axis = 1
 	} else if size.Z > size.X && size.Z > size.Y {
-		axis = func(v Vector3) float32 { return v.Z }
+		axis = 2
 	}
-	part := w.triangles[first : first+count]
-	slices.SortStableFunc(part, func(p, q physicsTriangle) int {
-		a, b := axis(p.a.Add(p.b).Add(p.c)), axis(q.a.Add(q.b).Add(q.c))
-		switch {
-		case a < b:
-			return -1
-		case a > b:
-			return 1
-		}
-		return 0
-	})
 	half := count / 2
+	selectHalf(w.triangles[first:first+count], half, axis)
 	left := len(w.nodes)
 	w.nodes = append(w.nodes, bvhNode{}, bvhNode{})
 	w.nodes[node].left, w.nodes[node].count = int32(left), 0
 	w.split(left, first, half)
 	w.split(left+1, first+half, count-half)
+}
+
+// center is three times a triangle's center along axis, 0 for X, 1 for Y
+// and 2 for Z: enough to put triangles in order.
+func (t *physicsTriangle) center(axis int) float32 {
+	switch axis {
+	case 1:
+		return t.a.Y + t.b.Y + t.c.Y
+	case 2:
+		return t.a.Z + t.b.Z + t.c.Z
+	}
+	return t.a.X + t.b.X + t.c.X
+}
+
+// selectHalf reorders part so its first k triangles have centers along
+// axis no further than any of the rest's: a quickselect, which takes time in
+// proportion to len(part), where sorting it would take more than that, which
+// a city of millions of triangles waits seconds for. It moves triangles the
+// same way for the same part, so the tree, and the answers to questions, are
+// the same every time.
+func selectHalf(part []physicsTriangle, k, axis int) {
+	lo, hi := 0, len(part)-1
+	for rounds := 0; hi > lo; rounds++ {
+		if rounds > 64 {
+			// Pivots that keep splitting badly: sorting what is left is slower
+			// but always finishes.
+			rest := part[lo : hi+1]
+			slices.SortFunc(rest, func(p, q physicsTriangle) int {
+				a, b := p.center(axis), q.center(axis)
+				switch {
+				case a < b:
+					return -1
+				case a > b:
+					return 1
+				}
+				return 0
+			})
+			return
+		}
+		// The median of the first, middle and last centers as the pivot.
+		mid := lo + (hi-lo)/2
+		a, b, c := part[lo].center(axis), part[mid].center(axis), part[hi].center(axis)
+		pivot := max(min(a, b), min(max(a, b), c))
+		// Hoare's partition: lo..j at most pivot, j+1..hi at least pivot.
+		i, j := lo-1, hi+1
+		for {
+			for i++; part[i].center(axis) < pivot; i++ {
+			}
+			for j--; part[j].center(axis) > pivot; j-- {
+			}
+			if i >= j {
+				break
+			}
+			part[i], part[j] = part[j], part[i]
+		}
+		if k <= j {
+			hi = j
+		} else {
+			lo = j + 1
+		}
+	}
 }
 
 func (t *physicsTriangle) bounds() (lo, hi Vector3) {
@@ -432,7 +663,17 @@ func highest(a, b Vector3) Vector3 {
 // to hi.
 func (w *PhysicsWorld) near(lo, hi Vector3, visit func(t *physicsTriangle)) {
 	w.build()
-	w.still.near(lo, hi, visit)
+	for _, c := range w.cellOrder {
+		c.tree.near(lo, hi, visit)
+	}
+	for _, id := range w.own {
+		b := w.bodies[id]
+		if l, h := b.box(); h.X < lo.X || l.X > hi.X || h.Y < lo.Y || l.Y > hi.Y || h.Z < lo.Z || l.Z > hi.Z {
+			continue
+		}
+		b.wait()
+		b.placed.near(lo, hi, visit)
+	}
 	for _, id := range w.moving {
 		b := w.bodies[id]
 		if len(b.corners) == 0 {

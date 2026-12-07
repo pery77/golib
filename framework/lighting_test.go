@@ -1,6 +1,7 @@
 package golib
 
 import (
+	"math"
 	"strings"
 	"testing"
 )
@@ -126,6 +127,41 @@ func TestCascadesCoverTheView(t *testing.T) {
 	p := c.viewProjections[0].transformPoint(camera.Target)
 	if p.X < -1 || p.X > 1 || p.Y < -1 || p.Y > 1 || p.Z < -1 || p.Z > 1 {
 		t.Errorf("the camera's target is at %v in the first slice, want inside it", p)
+	}
+}
+
+// A point that holds still stays at the same place inside its shadow texel
+// while the camera turns and walks: the slices move by whole texels only, so
+// shadows don't crawl.
+func TestShadowsHoldStillAsTheCameraMoves(t *testing.T) {
+	sun := Vector3{X: -0.43, Y: -1, Z: -0.69}.Normalize()
+	points := []Vector3{{X: 3, Z: -8}, {X: -1.5, Y: 4, Z: -2}, {X: 0.4, Y: 1, Z: 1.5}}
+	var first [shadowCascades][]Vector2
+	for step := range 12 {
+		camera := NewCamera3D(1280, 720)
+		camera.Near, camera.Far, camera.FieldOfView = 0.15, 3000, 65
+		walked := Vector3{X: 0.137 * float32(step), Z: -0.071 * float32(step)}
+		camera.Orbit(walked.Add(Vector3{Y: 1.5}), 0.15*float32(step), -15+0.1*float32(step), 4)
+		camera.Snap()
+		c := cascadesFor(camera, sun, 90)
+		for k := range shadowCascades {
+			for i, p := range points {
+				q := c.viewProjections[k].transformPoint(p)
+				x := (float64(q.X)*0.5 + 0.5) * shadowResolution
+				y := (float64(q.Y)*0.5 + 0.5) * shadowResolution
+				at := Vector2{X: float32(x - math.Floor(x)), Y: float32(y - math.Floor(y))}
+				if step == 0 {
+					first[k] = append(first[k], at)
+					continue
+				}
+				// the same place, or the other side of an edge it sits on
+				dx := math.Abs(float64(at.X - first[k][i].X))
+				dy := math.Abs(float64(at.Y - first[k][i].Y))
+				if min(dx, 1-dx) > 0.01 || min(dy, 1-dy) > 0.01 {
+					t.Errorf("step %d, slice %d: point %v sits at %v in its texel, was at %v: shadows crawl", step, k, p, at, first[k][i])
+				}
+			}
+		}
 	}
 }
 

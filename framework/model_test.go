@@ -32,6 +32,7 @@ func levelGLB(t *testing.T, paint color.NRGBA) []byte {
 	image := b.Add("images", map[string]any{"mimeType": "image/png", "bufferView": b.View(onePixelPNG(t, paint))})
 	texture := b.Add("textures", map[string]any{"source": image, "sampler": b.Add("samplers", map[string]any{"magFilter": 9728})})
 	material := b.Add("materials", map[string]any{
+		"name":                 "Paint",
 		"pbrMetallicRoughness": map[string]any{"baseColorTexture": map[string]any{"index": texture}},
 		"extensions":           map[string]any{"KHR_materials_unlit": map[string]any{}},
 	})
@@ -94,6 +95,26 @@ func TestModelMistakes(t *testing.T) {
 		if err := NewModel(name).Err(); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("NewModel(%q).Err() = %v, want it to say %q", name, err, want)
 		}
+	}
+}
+
+func TestModelSetMaterialShader(t *testing.T) {
+	useAssets(t, map[string][]byte{"models/level.glb": levelGLB(t, color.NRGBA{G: 255, A: 255})})
+	level := NewModel("models/level.glb")
+	if err := level.SetMaterialShader("Glass", ""); err == nil {
+		t.Fatal("SetMaterialShader found a material that is absent")
+	}
+	paint := level.parts[0].material
+	texture := paint.baseTexture
+	const shader = "void surface(inout Surface s) { s.color.r = 1.0; }"
+	if err := level.SetMaterialShader("Paint", shader); err != nil {
+		t.Fatal(err)
+	}
+	if paint.surface != shader || texture == nil || paint.baseTexture != texture {
+		t.Fatal("SetMaterialShader did not attach the source while preserving the original texture")
+	}
+	if err := level.SetMaterialShader("Paint", ""); err != nil || paint.surface != "" {
+		t.Fatalf("clearing the shader left %q, err = %v", paint.surface, err)
 	}
 }
 
@@ -264,6 +285,87 @@ func TestModelInAWindow(t *testing.T) {
 	if err := takeError(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Unload frees what a model holds, and the model reads its file again when
+// it is drawn next.
+func TestModelUnload(t *testing.T) {
+	useAssets(t, map[string][]byte{"models/level.glb": levelGLB(t, color.NRGBA{G: 200, B: 40, A: 255})})
+	screen, capture := openTestWindow(t, 64, 64)
+	takeError()
+	camera := NewCamera3D(64, 64)
+	camera.Position, camera.Target = Vector3{Y: 1, Z: 3}, Vector3{Y: 1}
+	level := NewModel("models/level.glb")
+	if err := level.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !level.decoded {
+		t.Error("Err left the model's textures to decode when it is first drawn")
+	}
+	draw := func() *image.NRGBA {
+		return capture(func() {
+			screen.Begin3D(camera)
+			screen.DrawModel(level, Transform{}, White)
+			screen.End3D()
+		})
+	}
+	before := draw()
+	mesh, texture := level.parts[0].mesh, level.textures[0]
+	if mesh.gpu.ID == 0 || texture.gpu.ID == 0 {
+		t.Fatal("the drawn model's mesh and texture aren't on the graphics card")
+	}
+	level.Hide("Floor")
+	onMainThread(level.Unload)
+	if level.hidden != nil {
+		t.Error("an unloaded model keeps what Hide hid")
+	}
+	if level.read || level.parts != nil || level.textures != nil {
+		t.Error("an unloaded model still holds what it read")
+	}
+	if mesh.gpu.ID != 0 || texture.gpu.ID != 0 {
+		t.Error("an unloaded model's mesh and texture are still on the graphics card")
+	}
+	for _, m := range loadedMeshes.meshes {
+		if m == mesh {
+			t.Error("an unloaded model's mesh is still on the list Run frees")
+		}
+	}
+	for _, x := range loadedTextures.textures {
+		if x == texture {
+			t.Error("an unloaded model's texture is still on the list Run frees")
+		}
+	}
+	// Put on the graphics card a piece at a time: with no time at all, one
+	// piece a call, the texture, then the mesh.
+	var calls []bool
+	shot := shotClock.on.Swap(false) // as when played, not under golib shot
+	defer shotClock.on.Store(shot)
+	onMainThread(func() {
+		for range 3 {
+			calls = append(calls, level.Upload(0))
+		}
+	})
+	if calls[0] || calls[1] || !calls[2] {
+		t.Errorf("Upload(0) three times reports %v, want false, false, true: a texture, then a mesh, then all there", calls)
+	}
+	if level.parts[0].mesh.gpu.ID == 0 || level.textures[0].gpu.ID == 0 {
+		t.Error("an uploaded model's mesh and texture aren't on the graphics card")
+	}
+	after := draw()
+	if err := takeError(); err != nil {
+		t.Fatal(err)
+	}
+	if b, a := before.NRGBAAt(32, 32), after.NRGBAAt(32, 32); a != b {
+		t.Errorf("drawn again after Unload, the floor is %v, want %v as before", a, b)
+	}
+	if _, ok := level.Marker("Enemy"); !ok {
+		t.Error("an unloaded model asked for a marker didn't read its file again")
+	}
+	onMainThread(func() {
+		level.Unload()
+		level.Unload() // twice, and before anything is read, does nothing
+		NewModel("models/level.glb").Unload()
+	})
 }
 
 // Hide hides an object and what is under it, wherever the model is drawn,

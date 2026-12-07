@@ -21,6 +21,7 @@ import (
 // material3D is how a surface looks: its colors, its textures and how it
 // lets light and what is behind it through. Colors are linear.
 type material3D struct {
+	name              string // the material's name in a model
 	baseColor         [4]float32
 	values            [4]float32 // a game's own, for its surface shader
 	baseTexture       *texture3D // nil for none
@@ -63,6 +64,12 @@ const (
 	alphaOpaque alphaMode = iota // opacity ignored
 	alphaMask                    // cut out where opacity is below alphaCutoff
 	alphaBlend                   // see-through by its opacity
+	// alphaCoverage is alphaMask in a multisampled pass: the opacity
+	// around alphaCutoff becomes how many of a pixel's samples are covered,
+	// so what is cut out of a texture is smoothed as triangle edges are.
+	// Only the shader knows it, never a material. The shader knows the
+	// others by number too: keep it last.
+	alphaCoverage
 )
 
 // plainRoughness is how rough the meshes GoLib makes are: painted wood or
@@ -564,7 +571,8 @@ vec3 surrounding(vec3 n)
 }
 
 // How much of the sun reaches the surface: 1 in full sun, 0 in shadow,
-// smoothed over 3 by 3 texels, and fading to sun where the shadows end.
+// smoothed over 3 by 3 texels. sunShadowFade says how much of it to keep
+// where the shadows end.
 float sunShadowAt(vec3 p, int slice, int radius);
 
 float sunShadow(vec3 n)
@@ -578,8 +586,18 @@ float sunShadow(vec3 n)
     // so a surface doesn't shade itself.
     float facing = clamp(dot(n, -sunDirection), 0.0, 1.0);
     vec3 p = worldPosition + n * texel * (1.0 + 2.0 * (1.0 - facing));
-    float lit = sunShadowAt(p, slice, 1);
-    return mix(lit, 1.0, smoothstep(shadowSplits.z * 0.85, shadowSplits.z, depth));
+    return sunShadowAt(p, slice, 1);
+}
+
+// How much shadow is left as the shadows end: 1 up to 0.85 of
+// ShadowDistance, fading to 0 at it. It goes by the distance from the
+// camera, not by depth along its view, so the edge is a sphere around the
+// camera that stays where it is as the camera turns, and doesn't cut across
+// a tall wall as a camera looking down sees it.
+float sunShadowFade()
+{
+    if (hasShadows == 0) return 0.0;
+    return 1.0 - smoothstep(shadowSplits.z * 0.85, shadowSplits.z, distance(worldPosition, eye));
 }
 
 // How much of the sun reaches p, from the shadow map's slice: the average
@@ -968,8 +986,24 @@ void main()
 
     if (alphaMode == 1 && albedo.a < alphaCutoff) discard;
     float alpha = alphaMode == 2 ? albedo.a : 1.0;
+    // Cut out by coverage: the opacity, sharpened to a pixel's width around
+    // the cutoff, says how many samples the pixel covers.
+    float coverage = 1.0;
+    if (alphaMode == 3) {
+        float a = albedo.a;
+        if (hasBaseTexture == 1) {
+            // Far away the texture is read from a smaller mipmap, whose
+            // opacity is averaged down with the clear around it: a railing
+            // would fade out. A quarter more for each level down keeps it.
+            vec2 texels = uv * vec2(textureSize(baseTexture, 0));
+            float level = 0.5 * log2(max(dot(dFdx(texels), dFdx(texels)), dot(dFdy(texels), dFdy(texels))));
+            a *= 1.0 + max(level, 0.0) * 0.25;
+        }
+        coverage = clamp((a - alphaCutoff) / max(fwidth(a), 0.0001) + 0.5, 0.0, 1.0);
+        if (coverage <= 0.0) discard;
+    }
     if (unlit == 1) {
-        fragColor = vec4(finiteLight(albedo.rgb + glow) * alpha, alpha);
+        fragColor = vec4(finiteLight(albedo.rgb + glow) * alpha, alpha * coverage);
         return;
     }
     rough = clamp(rough, 0.04, 1.0);
@@ -979,6 +1013,9 @@ void main()
 
     float sunLit = sunShadow(n);
     if (toonBands > 0.0) sunLit = smoothstep(0.4, 0.6, sunLit);
+    // Faded after a cartoon's sharp edge, so the shadows thin out over the
+    // last meters rather than end in a line.
+    sunLit = mix(1.0, sunLit, sunShadowFade());
     vec3 light = shade(n, v, -sunDirection, sunColor * sunLit, albedo.rgb, metal, rough, f0);
     for (int i = 0; i < 8; i++) {
         if (i >= lightCount) break;
@@ -1057,7 +1094,7 @@ void main()
         float amount = clamp((distance - fog.w * 0.1) / (fog.w * 0.9), 0.0, 1.0);
         light = mix(light, fog.rgb, amount);
     }
-    fragColor = vec4(finiteLight(light) * alpha, alpha);
+    fragColor = vec4(finiteLight(light) * alpha, alpha * coverage);
 }
 #endif
 `
@@ -1834,7 +1871,7 @@ func (r *state3D) draw(pass *pass3D) {
 		return cmp.Compare(distance(b), distance(a)) // farthest first
 	})
 
-	device.Begin3D(pass.width, pass.height)
+	device.Begin3D(pass.width, pass.height, env.samples)
 
 	// Each group's instances, built once for the shadows and the picture,
 	// and the blocks of the animated ones, each draw's together, for the
@@ -2093,6 +2130,27 @@ func (r *state3D) draw(pass *pass3D) {
 	smooth := func(m *material3D) bool {
 		return env.screenReflections && !m.unlit && m.roughness < mirrorRoughness
 	}
+	// In a multisampled pass, what is cut out of a texture is smoothed by
+	// coverage (alphaCoverage): cover sets it for each solid group.
+	covering := false
+	cover := func(m *material3D) {
+		on := env.samples > 1 && m.alpha == alphaMask
+		if on {
+			device.SetUniformInt(program.alphaMode, int32(alphaCoverage))
+		}
+		if on != covering {
+			device.SetAlphaToCoverage(on)
+			covering = on
+		}
+	}
+	uncover := func() {
+		if covering {
+			device.SetAlphaToCoverage(false)
+			covering = false
+			// The uniform may say alphaCoverage: use sets it again.
+			current, program = nil, nil
+		}
+	}
 	reflecting := false
 	for _, g := range built {
 		if smooth(g.material) {
@@ -2101,11 +2159,13 @@ func (r *state3D) draw(pass *pass3D) {
 		}
 		bent := g.animation.stride > 0
 		use(g.material, bent, g.lightmap)
+		cover(g.material)
 		if bent {
 			program.bending.set(g.animation)
 		}
 		device.DrawMeshInstanced(g.gpu, g.instances)
 	}
+	uncover()
 	if reflecting {
 		device.CopyPass()
 		device.BindPassCopy(colorCopyUnit, depthCopyUnit)
@@ -2117,6 +2177,7 @@ func (r *state3D) draw(pass *pass3D) {
 			}
 			bent := g.animation.stride > 0
 			use(g.material, bent, g.lightmap)
+			cover(g.material)
 			device.SetUniformInt(program.colorCopy, colorCopyUnit)
 			device.SetUniformInt(program.depthCopy, depthCopyUnit)
 			device.SetUniformMatrix(program.inverseViewProjection, &inverse)
@@ -2126,6 +2187,7 @@ func (r *state3D) draw(pass *pass3D) {
 			}
 			device.DrawMeshInstanced(g.gpu, g.instances)
 		}
+		uncover()
 		mirroring = false
 		current, program = nil, nil
 	}
@@ -2324,6 +2386,8 @@ func (r *state3D) draw(pass *pass3D) {
 		device.SetDepthWrite(true)
 	}
 
+	// What comes after reads the picture, its samples blended.
+	device.ResolvePass()
 	width, height := pass.width, pass.height
 	if env.bloom > 0 {
 		r.glow(width, height)
@@ -2346,8 +2410,9 @@ func (r *state3D) draw(pass *pass3D) {
 	if env.blur > 0 {
 		device.BindWorkTarget(2, r.blur.levels[0])
 	}
-	// A softened picture has no hard edges to smooth.
-	device.SetUniformInt(compose.smoothEdges, boolInt(smoothEdges3D && env.blur == 0))
+	// A softened picture has no hard edges to smooth, nor has a
+	// multisampled one.
+	device.SetUniformInt(compose.smoothEdges, boolInt(smoothEdges3D && env.blur == 0 && env.samples == 1))
 	device.End3D(compose.program)
 }
 
