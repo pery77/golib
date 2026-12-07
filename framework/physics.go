@@ -349,7 +349,8 @@ func (w *PhysicsWorld) leave(id int, b *physicsBody) {
 }
 
 // Remove takes the body numbered id out of the world: a door opened, a
-// wall broken, a rigid body as RigidBody.Remove takes it.
+// wall broken, a rigid body as RigidBody.Remove takes it. Rigid bodies at
+// rest on it or against it wake, and fall.
 func (w *PhysicsWorld) Remove(id int) {
 	b := w.bodies[id]
 	if b == nil {
@@ -361,6 +362,7 @@ func (w *PhysicsWorld) Remove(id int) {
 	}
 	if b.joltID != device.NoBody && w.jolt.ID != 0 {
 		device.RemovePhysicsBody(w.jolt, b.joltID)
+		w.wake(b.box())
 	}
 	delete(w.bodies, id)
 	switch {

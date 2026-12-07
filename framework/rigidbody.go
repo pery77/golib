@@ -452,7 +452,15 @@ func (w *PhysicsWorld) Update(dt float32) {
 			device.RemovePhysicsBody(w.jolt, j.id)
 			continue
 		}
-		device.SetPhysicsBody(w.jolt, j.id, device.SetMoveTo, []float32{j.to.X, j.to.Y, j.to.Z, 0, 0, 0, 1, dt})
+		if j.placed && j.to.Distance(j.at) > characterJump {
+			// Put somewhere else, not walked there: moved, its capsule would
+			// sweep through everything on the way faster than anything moves.
+			device.SetPhysicsBody(w.jolt, j.id, device.SetPlace, []float32{j.to.X, j.to.Y, j.to.Z, 0, 0, 0, 1})
+			device.SetPhysicsBody(w.jolt, j.id, device.SetVelocity, []float32{0, 0, 0, 0, 0, 0})
+		} else {
+			device.SetPhysicsBody(w.jolt, j.id, device.SetMoveTo, []float32{j.to.X, j.to.Y, j.to.Z, 0, 0, 0, 1, dt})
+		}
+		j.at, j.placed = j.to, true
 		kept = append(kept, j)
 	}
 	clear(w.characters[len(kept):])
@@ -494,6 +502,11 @@ func (w *PhysicsWorld) Update(dt float32) {
 	}
 }
 
+// characterJump is how far, in meters, a character goes in one Update when
+// the game put it somewhere else instead of walking it there: its capsule
+// is placed there, and pushes nothing on the way.
+const characterJump = 2
+
 // joltCharacter is a CharacterController as Jolt sees it: a kinematic
 // capsule a tenth thinner than the character, so rigid bodies land on its
 // head and bounce off its legs instead of passing into it, while what it
@@ -503,7 +516,9 @@ type joltCharacter struct {
 	id             uint32
 	height, radius float32
 	to             Vector3 // its middle, where Move left it
-	moved          int     // the Update it last moved after
+	at             Vector3 // its middle as Jolt has it, once placed says so
+	placed         bool
+	moved          int // the Update it last moved after
 }
 
 // placeCharacter moves c's capsule in Jolt to where c is, by the next
@@ -676,7 +691,31 @@ func (b *RigidBody) MoveTo(transform Transform) {
 	b.moveTo = &transform
 }
 
+// wake wakes the rigid bodies at rest that touch the box from lo to hi, or
+// nearly: what was in it is gone, and Jolt leaves a body at rest alone
+// until something touches it, so a crate would hang over the one taken from
+// under it. An impulse of nothing wakes one.
+func (w *PhysicsWorld) wake(lo, hi Vector3) {
+	if w.jolt.ID == 0 {
+		return
+	}
+	const near = 0.1 // meters apart that still count as touching
+	for _, r := range w.rigid {
+		pb := w.bodies[r.id]
+		if r.removed || r.moved || r.jolt == device.NoBody || pb == nil || !r.Resting() {
+			continue
+		}
+		l, h := pb.box()
+		if l.X > hi.X+near || h.X < lo.X-near || l.Y > hi.Y+near || h.Y < lo.Y-near || l.Z > hi.Z+near || h.Z < lo.Z-near {
+			continue
+		}
+		p := r.Position()
+		device.SetPhysicsBody(w.jolt, r.jolt, device.SetImpulse, []float32{0, 0, 0, p.X, p.Y, p.Z})
+	}
+}
+
 // Remove takes the body out of its world: a crate broken, a ball lost.
+// Bodies at rest on it or against it wake, and fall.
 func (b *RigidBody) Remove() {
 	if b.removed {
 		return
@@ -685,6 +724,9 @@ func (b *RigidBody) Remove() {
 	w := b.world
 	if b.jolt != device.NoBody && w.jolt.ID != 0 {
 		device.RemovePhysicsBody(w.jolt, b.jolt)
+		if pb := w.bodies[b.id]; pb != nil {
+			w.wake(pb.box())
+		}
 	}
 	b.jolt = device.NoBody
 	delete(w.bodies, b.id)

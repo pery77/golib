@@ -1067,13 +1067,13 @@ A `PhysicsWorld` is what is solid in a 3D world, as triangles: a level from Blen
 | `NewPhysicsWorld` | `NewPhysicsWorld() *PhysicsWorld`: an empty one. |
 | `PhysicsWorld.AddModel` | `AddModel(model *Model, transform Transform) int`: every mesh of a model, at rest, placed by `transform`, and its number. A mesh whose object has the custom property `collide` set to `false` in Blender is left out: water, grass, leaves. Each model gets a tree of its own, made in the background, so adding and removing models, such as the pieces of a city streamed around the player, doesn't make the rest again or hold the game up; a question that reaches a model before its tree is made waits for it. Read the model first, with `Err` in a goroutine, for `AddModel` to take no time. A world with rigid bodies waits for the tree in `AddModel`, since Jolt gets a copy. |
 | `PhysicsWorld.AddMesh` | `AddMesh(mesh *Mesh, transform Transform) int`: a mesh, such as a box scaled into a wall, and its number. |
-| `PhysicsWorld.Remove` | `Remove(id int)`: takes a thing out: a door opened, a wall broken. |
+| `PhysicsWorld.Remove` | `Remove(id int)`: takes a thing out: a door opened, a wall broken. Rigid bodies at rest on it wake, and fall. |
 | `PhysicsWorld.SetTransform` | `SetTransform(id int, transform Transform)`: moves a thing, as a lift moves, and carries a `CharacterController` standing on it at its next `Move`: move a lift once each update, before the characters. |
 | `PhysicsWorld.Raycast` | `Raycast(origin, direction Vector3, distance float32) (RayHit, bool)`: where a ray first hits, within `distance` meters, from either side of a surface. With `Camera3D.Ray`, what the mouse points at. |
 | `PhysicsWorld.SphereCast` | `SphereCast(origin, direction Vector3, radius, distance float32) (RayHit, bool)`: the same for a ball `radius` meters across: where its center is when it first touches. |
 | `RayHit` | `RayHit.Position`, where it hits; `RayHit.Normal`, the way the surface faces there; `RayHit.Distance`, how far along; `RayHit.Body`, the number of what it hit. |
 | `CharacterController` | A character as a capsule standing on its feet, moved through a `PhysicsWorld`: it slides along walls, walks up slopes and steps up ledges, stands on the ground and stops under ceilings. Keep one in the player and in each enemy. |
-| `CharacterController.Position` | Where its feet are: draw the character's model there. |
+| `CharacterController.Position` | Where its feet are: draw the character's model there. Set it to put the character somewhere else, as when it respawns: rigid bodies between the two places aren't pushed. |
 | `CharacterController.Height`, `CharacterController.Radius` | The capsule's height and how far it reaches from its middle: 1.8 and 0.3 meters when zero. Set them to the model's size. |
 | `CharacterController.StepHeight`, `CharacterController.MaxSlope` | The tallest ledge it steps up as it walks, 0.3 meters when zero; the steepest ground it stands and walks up on, in degrees, 45 when zero: steeper is a wall it slides down. |
 | `CharacterController.Move` | `Move(world *PhysicsWorld, motion Vector3)`: moves it by `motion`, its velocity times `dt`, as far as the world lets it. |
@@ -1111,7 +1111,7 @@ Rigid bodies are simulated by [Jolt Physics](https://github.com/jrouwe/JoltPhysi
 | `RigidBody.Push`, `RigidBody.PushAt` | `Push(impulse Vector3)`: a blow through its middle, in kilograms times meters per second, so the same kick sends a ball flying and nudges a car; `PushAt(impulse, point Vector3)`: a blow at a point on it, which spins it too: a crate hit at a corner. |
 | `RigidBody.Teleport` | `Teleport(transform Transform)`: puts it somewhere else at once, still moving as it moved: a ball respawned. |
 | `RigidBody.MoveTo` | `MoveTo(transform Transform)`: moves a body added with `Moved` there by the next `Update`, pushing what is in its way. Call it in every update the body moves. |
-| `RigidBody.Remove` | `Remove()`: takes it out of the world: a crate broken, a ball lost. |
+| `RigidBody.Remove` | `Remove()`: takes it out of the world: a crate broken, a ball lost. Rigid bodies at rest on it wake, and fall. |
 
 ```go
 var crateMesh = golib.NewBoxMesh() // one meter each way, as the shape

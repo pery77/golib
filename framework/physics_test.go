@@ -462,6 +462,72 @@ func TestRigidBodiesFallStackAndArePushed(t *testing.T) {
 	}
 }
 
+// A crate at rest on another, or on a still body, falls when what holds it
+// is taken away, instead of hanging there asleep.
+func TestRigidBodiesFallWhenWhatHoldsThemIsRemoved(t *testing.T) {
+	w, _ := floorWorld()
+	needJolt(t, w)
+	box := BoxShape(Vector3{X: 1, Y: 1, Z: 1})
+	shelf := w.AddMesh(NewBoxMesh(), Transform{Position: Vector3{Y: 0.5}})
+	bottom := w.AddRigidBody(box, Transform{Position: Vector3{Y: 1.5}}, RigidBodyOptions{})
+	top := w.AddRigidBody(box, Transform{Position: Vector3{Y: 2.5}}, RigidBodyOptions{})
+	far := w.AddRigidBody(box, Transform{Position: Vector3{X: 5, Y: 0.5}}, RigidBodyOptions{})
+	settle := func() {
+		for range 600 {
+			if w.Update(1.0 / 60); (bottom.removed || bottom.Resting()) && top.Resting() && far.Resting() {
+				return
+			}
+		}
+		t.Fatalf("the crates never came to rest: the top one is at %v", top.Position())
+	}
+	settle()
+	if !within(top.Position().Y, 2.5, 0.05) {
+		t.Fatalf("the top crate rests at %v, want on the other at 2.5", top.Position())
+	}
+	bottom.Remove()
+	if w.Update(1.0 / 60); top.Resting() {
+		t.Fatal("the crate under another was removed, and the one above is still at rest")
+	}
+	if !far.Resting() {
+		t.Error("a crate five meters away woke too")
+	}
+	settle()
+	if !within(top.Position().Y, 1.5, 0.05) {
+		t.Errorf("after the crate under it was removed, the top one rests at %v, want on the shelf at 1.5", top.Position())
+	}
+	w.Remove(shelf)
+	w.Update(1.0 / 60)
+	settle()
+	if !within(top.Position().Y, 0.5, 0.05) {
+		t.Errorf("after the shelf under it was removed, the crate rests at %v, want on the floor at 0.5", top.Position())
+	}
+}
+
+// A character the game puts somewhere else, as when it respawns, doesn't
+// sweep away what stood between the two places.
+func TestACharacterPutSomewhereElsePushesNothingOnTheWay(t *testing.T) {
+	w, _ := floorWorld()
+	needJolt(t, w)
+	crate := w.AddRigidBody(BoxShape(Vector3{X: 1, Y: 1, Z: 1}), Transform{Position: Vector3{Y: 0.5}}, RigidBodyOptions{})
+	walker := &CharacterController{Position: Vector3{X: -6}}
+	for range 120 {
+		w.Update(1.0 / 60)
+		walker.Move(w, Vector3{Y: -0.05})
+	}
+	before := crate.Position()
+	walker.Position = Vector3{X: 6} // through the crate, were it a walk
+	for range 60 {
+		w.Update(1.0 / 60)
+		walker.Move(w, Vector3{Y: -0.05})
+	}
+	if moved := crate.Position().Distance(before); moved > 0.01 {
+		t.Errorf("a character was put on the other side of a crate, which moved %v m: it was swept along", moved)
+	}
+	if !within(walker.Position.X, 6, 0.05) {
+		t.Errorf("the character put at 6 is at %v", walker.Position)
+	}
+}
+
 // A crate dropped on a character lands on its head, or falls off beside it,
 // instead of passing into it and squashing it into the ground; a rolling
 // ball bounces off its legs; a heavy stack doesn't move when walked into.
