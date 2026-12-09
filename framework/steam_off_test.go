@@ -36,3 +36,20 @@ func TestSteamWithoutTheTag(t *testing.T) {
 		t.Errorf("achievements wait for Steam without the tag: %q", steamState.pending)
 	}
 }
+
+// Without the build tag steam, there is no lobby and nobody to play with.
+func TestSteamLobbyWithoutTheTag(t *testing.T) {
+	SteamCreateLobby(4)
+	SteamJoinLobby(42)
+	SteamInviteFriends()
+	SteamLeaveLobby()
+	if SteamUser() != 0 || SteamName(SteamUser()) != "" || SteamLobby() != 0 || SteamLobbyOwner() != 0 || len(SteamLobbyMembers()) != 0 {
+		t.Error("a player or a lobby without Steam")
+	}
+	if events := SteamLobbyEvents(); len(events) != 0 {
+		t.Errorf("SteamLobbyEvents() = %v without Steam", events)
+	}
+	if SteamSend(42, []byte("hi"), true) || len(SteamReceive()) != 0 {
+		t.Error("a message sent or received without Steam")
+	}
+}

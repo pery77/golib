@@ -268,6 +268,56 @@ func TestSmallSolidsComeAndGoASquareAtATime(t *testing.T) {
 	}
 }
 
+func TestBlocksKnockedOutOfAWallLeaveItsTreeAlone(t *testing.T) {
+	w := NewPhysicsWorld()
+	// A wall of 20 by 20 blocks, all in one square, knocked out block by
+	// block, as a game that breaks buildings does.
+	block := map[[2]int]int{}
+	for x := range 20 {
+		for y := range 20 {
+			block[[2]int{x, y}] = w.AddMesh(NewBoxMesh(), Transform{Position: Vector3{X: float32(x) + 0.5, Y: float32(y) + 0.5}})
+		}
+	}
+	at := func(x, y int) (RayHit, bool) {
+		return w.Raycast(Vector3{X: float32(x) + 0.5, Y: float32(y) + 0.5, Z: -5}, Vector3{Z: 1}, 10)
+	}
+	if hit, ok := at(3, 3); !ok || hit.Body != block[[2]int{3, 3}] {
+		t.Fatalf("a ray onto the wall hits %+v, %v", hit, ok)
+	}
+	tree := &w.cells[[2]int32{0, 0}].tree.nodes[0]
+	// Fewer than half out: the tree stays as it was, and rays pass where
+	// they were.
+	for x := range 9 {
+		for y := range 20 {
+			w.Remove(block[[2]int{x, y}])
+		}
+	}
+	if _, ok := at(4, 7); ok {
+		t.Error("a ray onto a block knocked out still hits")
+	}
+	if hit, ok := at(9, 7); !ok || hit.Body != block[[2]int{9, 7}] {
+		t.Errorf("a ray onto a block still there hits %+v, %v", hit, ok)
+	}
+	if &w.cells[[2]int32{0, 0}].tree.nodes[0] != tree {
+		t.Error("the wall's tree was made again with fewer than half its blocks out")
+	}
+	// More than half out: it is made again, without them.
+	for x := 9; x < 12; x++ {
+		for y := range 20 {
+			w.Remove(block[[2]int{x, y}])
+		}
+	}
+	if _, ok := at(11, 0); ok {
+		t.Error("a ray onto a block knocked out still hits, past half")
+	}
+	if hit, ok := at(12, 19); !ok || hit.Body != block[[2]int{12, 19}] {
+		t.Errorf("a ray onto a block still there hits %+v, %v, past half", hit, ok)
+	}
+	if c := w.cells[[2]int32{0, 0}]; c.gone != 0 || len(c.tree.triangles) != 8*20*12 {
+		t.Errorf("the tree has %d triangles, %d gone, want 1920 and none gone once made again", len(c.tree.triangles), c.gone)
+	}
+}
+
 func TestCameraAvoidsWalls(t *testing.T) {
 	w, _ := floorWorld()
 	w.AddMesh(NewBoxMesh(), Transform{Position: Vector3{Y: 1, Z: -3}, Scale: Vector3{X: 10, Y: 4, Z: 0.5}})

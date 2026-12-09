@@ -23,6 +23,9 @@ import (
 // golib.steamAppID=<id>.
 var steamAppID string
 
+// steamSpacewar is Spacewar's app ID, Valve's app for trying the API.
+const steamSpacewar = 480
+
 // steamState is Steam as the game sees it.
 var steamState struct {
 	sync.Mutex
@@ -158,7 +161,10 @@ func startSteam() (relaunched bool) {
 	if err != nil || id == 0 {
 		err = errors.New(`Steam needs the game's app ID: add "steamAppID" to game.json and build the game with golib`)
 	} else {
-		relaunched, err = device.SteamStart(uint32(id), distBuild)
+		// Steam would start Spacewar, not the game, for app 480: a dist
+		// build that tries the API with it starts Steam itself, as a debug
+		// build does, so that it can be shared with friends to try.
+		relaunched, err = device.SteamStart(uint32(id), distBuild && id != steamSpacewar)
 	}
 	if relaunched {
 		warnf("golib: Steam didn't start the game, so the game asks Steam to start it, and ends (see docs/tooling.md#steamworks)")

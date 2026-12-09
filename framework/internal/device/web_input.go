@@ -128,6 +128,12 @@ func TouchScreen() bool {
 	return js_().Call("touchScreen").Bool()
 }
 
+// Tilt returns the pull of gravity along the screen and whether the machine
+// has an accelerometer. A browser's isn't read yet: 0, 0 and false.
+func Tilt() (x, y float32, ok bool) {
+	return 0, 0, false
+}
+
 // GamepadConnected reports whether gamepad number pad is plugged in. A
 // browser only shows a gamepad after the player has pressed a button on it.
 func GamepadConnected(pad int) bool {

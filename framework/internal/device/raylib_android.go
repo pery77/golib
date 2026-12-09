@@ -17,7 +17,9 @@ package device
 #include <android/native_activity.h>
 #include <android/native_window.h>
 #include <android/rect.h>
+#include <android/sensor.h>
 #include <android/window.h>
+#include <pthread.h>
 
 // The fields of native_app_glue's struct android_app that GoLib reads, in its
 // order, from android_native_app_glue.h, which raylib-go builds and which has
@@ -92,6 +94,23 @@ static int golib_orientation(int orientation) {
 	return golib_jni_done(env, golib_failed(env));
 }
 
+// golib_follow_window lets the window's buffers take the window's own size,
+// which raylib fixed to the size the window had as it opened, and returns
+// that size, or 0 by 0 while the game has no window. Android then gives the
+// game buffers of the window's new size once it turns, instead of stretching
+// the old ones over it.
+static void golib_follow_window(int* width, int* height) {
+	ANativeWindow* window = GetAndroidApp()->window;
+	if (window == NULL) {
+		*width = 0;
+		*height = 0;
+		return;
+	}
+	ANativeWindow_setBuffersGeometry(window, 0, 0, ANativeWindow_getFormat(window));
+	*width = ANativeWindow_getWidth(window);
+	*height = ANativeWindow_getHeight(window);
+}
+
 // golib_open_url asks Android to open url, a web page or a mail to write, in
 // the app the player opens such links with, as a view intent.
 static int golib_open_url(const char* url) {
@@ -156,6 +175,107 @@ static void golib_quiet(void) {
 	}
 }
 
+// The accelerometer, for Input.Tilt. It runs from the first time the game asks,
+// on a thread of its own with a looper of its own, so its events never wake
+// the loops that wait on the activity's looper: raylib's, and GoLib's in
+// golib_wait_for_window and golib_finish. That thread keeps the latest
+// reading; the game reads it under golib_tilt_lock. The sensor is off while
+// Android has the game paused, to spare the battery.
+static pthread_mutex_t golib_tilt_lock = PTHREAD_MUTEX_INITIALIZER;
+static float golib_tilt_x, golib_tilt_y;
+static ASensorEventQueue* golib_tilt_queue;
+static const ASensor* golib_tilt_sensor;
+static int golib_tilt_on;
+
+// golib_tilt_switch turns the sensor's events on or off; the lock is held.
+static void golib_tilt_switch(int on) {
+	if (golib_tilt_queue == NULL || golib_tilt_on == on) return;
+	if (on) {
+		ASensorEventQueue_enableSensor(golib_tilt_queue, golib_tilt_sensor);
+		ASensorEventQueue_setEventRate(golib_tilt_queue, golib_tilt_sensor, 1000000 / 60);
+	} else {
+		ASensorEventQueue_disableSensor(golib_tilt_queue, golib_tilt_sensor);
+	}
+	golib_tilt_on = on;
+}
+
+static void golib_tilt_pause(int paused) {
+	pthread_mutex_lock(&golib_tilt_lock);
+	golib_tilt_switch(!paused);
+	pthread_mutex_unlock(&golib_tilt_lock);
+}
+
+static void* golib_tilt_thread(void* unused) {
+	ALooper* looper = ALooper_prepare(ALOOPER_PREPARE_ALLOW_NON_CALLBACKS);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	ASensorManager* manager = ASensorManager_getInstance();
+#pragma clang diagnostic pop
+	ASensorEventQueue* queue = ASensorManager_createEventQueue(manager, looper, 1, NULL, NULL);
+	if (queue == NULL) {
+		__android_log_write(ANDROID_LOG_WARN, "GoLib", "could not listen to the accelerometer");
+		return NULL;
+	}
+	pthread_mutex_lock(&golib_tilt_lock);
+	golib_tilt_queue = queue;
+	golib_tilt_switch(!golib_paused);
+	pthread_mutex_unlock(&golib_tilt_lock);
+	for (;;) {
+		ALooper_pollOnce(-1, NULL, NULL, NULL);
+		ASensorEvent events[8];
+		ssize_t count;
+		while ((count = ASensorEventQueue_getEvents(queue, events, 8)) > 0) {
+			pthread_mutex_lock(&golib_tilt_lock);
+			golib_tilt_x = events[count - 1].acceleration.x;
+			golib_tilt_y = events[count - 1].acceleration.y;
+			pthread_mutex_unlock(&golib_tilt_lock);
+		}
+	}
+	return NULL;
+}
+
+// golib_tilt_start starts listening to the accelerometer, and returns 0 when
+// the phone has none.
+static int golib_tilt_start(void) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	ASensorManager* manager = ASensorManager_getInstance();
+#pragma clang diagnostic pop
+	const ASensor* sensor = ASensorManager_getDefaultSensor(manager, ASENSOR_TYPE_ACCELEROMETER);
+	if (sensor == NULL) return 0;
+	golib_tilt_sensor = sensor;
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, golib_tilt_thread, NULL) != 0) return 0;
+	pthread_detach(thread);
+	return 1;
+}
+
+static void golib_tilt_read(float* x, float* y) {
+	pthread_mutex_lock(&golib_tilt_lock);
+	*x = golib_tilt_x;
+	*y = golib_tilt_y;
+	pthread_mutex_unlock(&golib_tilt_lock);
+}
+
+// golib_rotation returns how far the display is turned from the phone's
+// natural orientation, in quarter turns, from Display.getRotation, or -1.
+static int golib_rotation(void) {
+	ANativeActivity* activity = GetAndroidApp()->activity;
+	JNIEnv* env = golib_jni();
+	jclass cls = (*env)->GetObjectClass(env, activity->clazz);
+	jobject manager = (*env)->CallObjectMethod(env, activity->clazz,
+		(*env)->GetMethodID(env, cls, "getWindowManager", "()Landroid/view/WindowManager;"));
+	if (golib_failed(env) || manager == NULL) return golib_jni_done(env, 0) - 1;
+	jobject display = (*env)->CallObjectMethod(env, manager,
+		(*env)->GetMethodID(env, (*env)->GetObjectClass(env, manager), "getDefaultDisplay", "()Landroid/view/Display;"));
+	if (golib_failed(env) || display == NULL) return golib_jni_done(env, 0) - 1;
+	jint rotation = (*env)->CallIntMethod(env, display,
+		(*env)->GetMethodID(env, (*env)->GetObjectClass(env, display), "getRotation", "()I"));
+	if (golib_failed(env)) return golib_jni_done(env, 0) - 1;
+	golib_jni_done(env, 0);
+	return rotation;
+}
+
 // golib_cmd sees the activity's commands after raylib. raylib stops the game
 // while it hasn't the focus, waiting in its input until it has it back, but
 // leaves its sound playing: GoLib silences it from the moment Android pauses
@@ -167,9 +287,11 @@ static void golib_cmd(struct golib_app* app, int32_t cmd) {
 	switch (cmd) {
 	case 13: // APP_CMD_PAUSE
 		golib_paused = 1;
+		golib_tilt_pause(1);
 		break;
 	case 11: // APP_CMD_RESUME
 		golib_paused = 0;
+		golib_tilt_pause(0);
 		break;
 	case 7: // APP_CMD_LOST_FOCUS
 		__android_log_write(ANDROID_LOG_INFO, "GoLib", "the game lost the focus: it waits, in silence");
@@ -514,12 +636,46 @@ func TouchScreen() bool {
 	return true
 }
 
+// The accelerometer, from the first call to Tilt: whether it has started, the
+// phone has one, and how far the display is turned, asked again every
+// tiltRotationEvery reads since the player can turn the phone over.
+var (
+	tiltStarted, tiltAvailable bool
+	tiltRotation, tiltReads    int
+)
+
+const tiltRotationEvery = 30
+
+// Tilt returns the pull of gravity along the screen, x to the right and y
+// down, from -1 to 1, and whether the phone has an accelerometer. The first
+// call starts it, so a game that never asks never runs it.
+func Tilt() (x, y float32, ok bool) {
+	if !tiltStarted {
+		tiltStarted = true
+		tiltAvailable = C.golib_tilt_start() != 0
+	}
+	if !tiltAvailable {
+		return 0, 0, false
+	}
+	if tiltReads%tiltRotationEvery == 0 {
+		if r := int(C.golib_rotation()); r >= 0 {
+			tiltRotation = r
+		}
+	}
+	tiltReads++
+	var ax, ay C.float
+	C.golib_tilt_read(&ax, &ay)
+	x, y = screenTilt(float32(ax), float32(ay), tiltRotation)
+	return x, y, true
+}
+
 // windowRequest turns the screen the way the game's shape asks, upright for a
 // screen taller than it is wide and on its side for any other, hides the
 // system's bars, and returns the size OpenWindow asks raylib for: 0 by 0, for
 // the whole screen, which package golib then scales the game's screen into as
 // it does a window on the desktop. Android turns the screen before raylib
-// measures it, as the window opens.
+// measures it, as the window opens, when the phone is held the game's way;
+// when it isn't, MeasureWindow follows the window as it turns.
 func windowRequest(width, height int) (int, int) {
 	const sensorLandscape, sensorPortrait = 6, 7
 	orientation := sensorLandscape
@@ -576,9 +732,48 @@ func SystemLanguages() []string {
 	return []string{tag}
 }
 
-// MeasureWindow is nothing here: raylib measures the screen as the window
-// opens.
-func MeasureWindow() {}
+// The window's size as MeasureWindow last measured it, which WindowSize and
+// FramebufferSize report instead of raylib's: raylib measures the window only
+// as it opens, and a phone that turns to the game's way after that, as one
+// lying on its side as an upright game starts does, gives the game a window
+// of another shape. 0 by 0 until the first frame.
+var phoneWidth, phoneHeight int
+
+// MeasureWindow measures the window, which Run calls at the start of every
+// frame, and lets its buffers follow its size (see golib_follow_window).
+func MeasureWindow() {
+	var width, height C.int
+	C.golib_follow_window(&width, &height)
+	if width > 0 && height > 0 {
+		phoneWidth, phoneHeight = int(width), int(height)
+	}
+}
+
+// phoneWindow returns the window's size as MeasureWindow measured it, and
+// false before it did.
+func phoneWindow() (width, height int, ok bool) {
+	return phoneWidth, phoneHeight, phoneWidth > 0
+}
+
+// followPhoneWindow makes the drawing that follows, on the window, fill the
+// window's size as MeasureWindow measured it, where raylib keeps the size the
+// window had as it opened and sets it again after every target. BeginFrame
+// and EndTarget call it.
+func followPhoneWindow() {
+	width, height, ok := phoneWindow()
+	if !ok || width == rl.GetRenderWidth() && height == rl.GetRenderHeight() {
+		return // raylib's own size is the window's
+	}
+	rl.DrawRenderBatchActive()
+	rl.Viewport(0, 0, int32(width), int32(height))
+	rl.SetFramebufferWidth(int32(width))
+	rl.SetFramebufferHeight(int32(height))
+	rl.MatrixMode(rlProjection)
+	rl.LoadIdentity()
+	rl.Ortho(0, float64(width), float64(height), 0, 0, 1)
+	rl.MatrixMode(rlModelview)
+	rl.LoadIdentity()
+}
 
 // HasSystemFullscreen reports true: a game on a phone is always fullscreen,
 // and SetSystemFullscreen leaves it so.
@@ -629,7 +824,8 @@ func AskForPowerfulGraphicsCard() (opened func()) {
 
 // MonitorBounds returns the screen's size, at 0, 0.
 func MonitorBounds() (x, y, width, height int) {
-	return 0, 0, rl.GetScreenWidth(), rl.GetScreenHeight()
+	width, height = phoneScreen()
+	return 0, 0, width, height
 }
 
 // MonitorCount is 1: the phone's screen.
@@ -640,7 +836,8 @@ func MonitorCount() int {
 // Monitor returns the phone's screen, with no name, and 60 frames a second,
 // which raylib can't ask Android for.
 func Monitor(i int) (name string, x, y, width, height, refresh int) {
-	return "", 0, 0, rl.GetScreenWidth(), rl.GetScreenHeight(), 60
+	width, height = phoneScreen()
+	return "", 0, 0, width, height, 60
 }
 
 // CurrentMonitor is 0, the phone's screen.
@@ -705,4 +902,9 @@ func checkFramebuffer(what string) {
 	if code := glCall(status, framebuffer); code != complete {
 		log.Printf("golib: OpenGL ES can't draw into %s (status 0x%04x)", what, code)
 	}
+}
+
+// phoneScreen returns the size of the phone's screen, which the game fills.
+func phoneScreen() (width, height int) {
+	return WindowSize()
 }

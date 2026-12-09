@@ -2380,7 +2380,7 @@ void main() {
 		decoded.delete(waveID); // the music holds it now
 		const id = nextSoundID++;
 		musics.set(id, {
-			buffer: buffer, volume: 1, looping: !!looping,
+			buffer: buffer, volume: 1, pitch: 1, looping: !!looping,
 			node: null, gain: null, offset: 0, startedAt: 0, playing: false,
 		});
 		return id;
@@ -2398,6 +2398,7 @@ void main() {
 		const node = audio.createBufferSource();
 		node.buffer = music.buffer;
 		node.loop = music.looping;
+		node.playbackRate.value = music.pitch;
 		const gain = audio.createGain();
 		gain.gain.value = music.volume;
 		music.filter = null;
@@ -2430,7 +2431,7 @@ void main() {
 	function pauseMusic(id) {
 		const music = musics.get(id);
 		if (!music || !music.playing) return;
-		music.offset += audio.currentTime - music.startedAt;
+		music.offset += (audio.currentTime - music.startedAt) * music.pitch;
 		stopMusicNode(music);
 		music.playing = false;
 	}
@@ -2467,6 +2468,20 @@ void main() {
 		if (!music) return;
 		music.volume = volume;
 		if (music.gain) music.gain.gain.value = volume;
+	}
+
+	// setMusicPitch speeds a music up or slows it down from where it is. The
+	// part played so far counts at the old rate, so a pause still knows how
+	// far into the music it got.
+	function setMusicPitch(id, pitch) {
+		const music = musics.get(id);
+		if (!music) return;
+		if (music.playing && music.node) {
+			music.offset += (audio.currentTime - music.startedAt) * music.pitch;
+			music.startedAt = audio.currentTime;
+			music.node.playbackRate.value = pitch;
+		}
+		music.pitch = pitch;
 	}
 
 	function musicPlaying(id) {
@@ -2712,7 +2727,7 @@ void main() {
 		setSoundVolume: setSoundVolume, setSoundPitch: setSoundPitch, setSoundPan: setSoundPan,
 		newMusic: newMusic, playMusic: playMusic, pauseMusic: pauseMusic,
 		resumeMusic: resumeMusic, stopMusic: stopMusic, unloadMusic: unloadMusic,
-		setMusicVolume: setMusicVolume, setMusicPan: setMusicPan, musicPlaying: musicPlaying,
+		setMusicVolume: setMusicVolume, setMusicPitch: setMusicPitch, setMusicPan: setMusicPan, musicPlaying: musicPlaying,
 		setSoundLowPass: setSoundLowPass, setMusicLowPass: setMusicLowPass,
 	};
 })();

@@ -2,9 +2,14 @@ package golib
 
 import (
 	"slices"
+	"sync/atomic"
 
 	"golib/internal/device"
 )
+
+// tiltWanted is whether the game has asked for Input.Tilt: until then the
+// accelerometer stays off.
+var tiltWanted atomic.Bool
 
 // Input is the keyboard, the mouse, the touch screen and the gamepads as one
 // update sees them. Run passes it to Game.Update; use it only there.
@@ -24,6 +29,9 @@ type Input struct {
 	touchCount int
 
 	gamepads [maxGamepads]gamepadState
+
+	tiltX, tiltY float32
+	hasTilt      bool
 }
 
 // KeyDown reports whether key is held down. Use it for things that last, like
@@ -204,6 +212,29 @@ func (in *Input) GamepadRightStick(pad int) (x, y float32) {
 	return gamepad.rightX, gamepad.rightY
 }
 
+// Tilt returns how the device is tilted: the pull of gravity along the
+// screen, x from -1 to 1 to the right and y from -1 to 1 down, like screen
+// coordinates, and whether the device has an accelerometer to say it, which
+// Android phones have and computers and browsers don't. A phone lying flat
+// gives 0, 0, and one stood upright 0, 1. It follows the screen as it turns,
+// upright or on its side. Smooth the values, and take the way the player holds
+// the phone as level, since nobody plays holding it flat:
+//
+//	if x, y, ok := input.Tilt(); ok {
+//		if !s.leveled {
+//			s.levelX, s.levelY, s.leveled = x, y, true // as the player holds it
+//		}
+//		s.tiltX += ((x-s.levelX)*3 - s.tiltX) * 0.2 // smoothed
+//	}
+//
+// The accelerometer starts the first time a game asks, and is off while the
+// game is in the background. Under golib shot, the script's Tilt items say how
+// the device is tilted, and a script without them has no accelerometer.
+func (in *Input) Tilt() (x, y float32, ok bool) {
+	tiltWanted.Store(true)
+	return in.tiltX, in.tiltY, in.hasTilt
+}
+
 // gamepad returns gamepad number pad, or nil when pad is out of range.
 func (in *Input) gamepad(pad int) *gamepadState {
 	if pad < 0 || pad >= maxGamepads {
@@ -244,6 +275,9 @@ type inputQueue struct {
 	gamepadUsed  bool
 
 	gamepads [maxGamepads]gamepadState // pressed holds presses not yet delivered to an update
+
+	tiltX, tiltY float32 // the pull of gravity along the screen, as last read
+	hasTilt      bool
 }
 
 // readKeyboard records the keyboard for the current frame. isDown and
@@ -370,6 +404,12 @@ func (q *inputQueue) landedNow(id int) bool {
 	return false
 }
 
+// readTilt records how the device is tilted, from read, which is
+// device.Tilt; tests pass their own.
+func (q *inputQueue) readTilt(read func() (x, y float32, ok bool)) {
+	q.tiltX, q.tiltY, q.hasTilt = read()
+}
+
 // readGamepads records every gamepad for the current frame. frame is
 // deviceGamepadFrame; tests pass their own.
 func (q *inputQueue) readGamepads(frame func(pad int) gamepadFrame) {
@@ -428,6 +468,7 @@ func (q *inputQueue) next(input *Input) {
 		input.touchCount++
 	}
 	input.gamepads = q.gamepads
+	input.tiltX, input.tiltY, input.hasTilt = q.tiltX, q.tiltY, q.hasTilt
 	q.pending = [keyCount]bool{}
 	q.mousePending = [mouseButtonCount]bool{}
 	q.mouseWheel = 0

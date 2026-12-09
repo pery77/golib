@@ -30,6 +30,7 @@ void main()
 // BeginFrame starts drawing on the window, and EndFrame shows what was drawn.
 func BeginFrame() {
 	rl.BeginDrawing()
+	followPhoneWindow()
 }
 
 // EndFrame ends the frame BeginFrame started. raylib reads the input for the
@@ -48,6 +49,7 @@ func BeginTarget(target Target) {
 // EndTarget ends the drawing BeginTarget sent into a target.
 func EndTarget() {
 	rl.EndTextureMode()
+	followPhoneWindow()
 }
 
 // rlgl's matrix modes, for rl.MatrixMode.

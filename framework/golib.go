@@ -419,6 +419,9 @@ func runWindow(game Game, config Config) error {
 		queue.readMovement(moveX, moveY)
 		queue.readTouches(touches)
 		queue.readGamepads(deviceGamepadFrame)
+		if tiltWanted.Load() {
+			queue.readTilt(device.Tilt)
+		}
 		// Whether the game shows on-screen controls follows what the player
 		// last used, so one web build is played with fingers on a phone and
 		// with the keyboard and the mouse on a computer, and so does whether

@@ -225,6 +225,12 @@ func SetMusicVolume(music Music, volume float32) {
 	js_().Call("setMusicVolume", int(music.ID), float64(volume))
 }
 
+// SetMusicPitch plays a music faster and higher, or slower and lower: 1 as
+// it is, 2 twice as fast and an octave up.
+func SetMusicPitch(music Music, pitch float32) {
+	js_().Call("setMusicPitch", int(music.ID), float64(pitch))
+}
+
 // MusicPlaying reports whether a music is playing now.
 func MusicPlaying(music Music) bool {
 	return js_().Call("musicPlaying", int(music.ID)).Bool()

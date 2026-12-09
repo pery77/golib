@@ -124,7 +124,7 @@ func loadSteam() error {
 		{&steam.currentGameLanguage, "SteamAPI_ISteamApps_GetCurrentGameLanguage"},
 		{&steam.runningOnSteamHardware, "SteamAPI_ISteamUtils_IsRunningOnSteamHardware"},
 	}
-	for _, f := range append(functions, steamBrowserFunctions()...) {
+	for _, f := range append(append(functions, steamBrowserFunctions()...), steamNetFunctions()...) {
 		p, err := librarySymbol(handle, f.name)
 		if err != nil || p == 0 {
 			return fmt.Errorf("%s has no %s: it is from a Steamworks SDK other than the one this GoLib calls (see docs/tooling.md#steamworks)", name, f.name)
@@ -183,6 +183,7 @@ func SteamStart(appID uint32, restartThroughSteam bool) (relaunched bool, err er
 	steam.manualDispatchInit()
 	steam.pipe = steam.getPipe()
 	steam.running = true
+	startSteamNet()
 	return false, nil
 }
 
@@ -198,6 +199,7 @@ func SteamRunCallbacks() {
 func SteamStop() {
 	if steam.running {
 		stopSteamBrowser()
+		stopSteamNet()
 		steam.running = false
 		steam.shutdown()
 	}

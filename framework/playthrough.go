@@ -101,10 +101,15 @@ func (p *Playthrough) Play(script string) error {
 		name.update += shift
 		p.script.gamepadNames = append(p.script.gamepadNames, name)
 	}
+	for _, tilt := range add.tilts {
+		tilt.update += shift
+		p.script.tilts = append(p.script.tilts, tilt)
+	}
 	// The script reads moves and sticks in update order.
 	slices.SortStableFunc(p.script.moves, func(a, b mouseMove) int { return a.update - b.update })
 	slices.SortStableFunc(p.script.sticks, func(a, b stickMove) int { return a.update - b.update })
 	slices.SortStableFunc(p.script.gamepadNames, func(a, b typing) int { return a.update - b.update })
+	slices.SortStableFunc(p.script.tilts, func(a, b tiltMove) int { return a.update - b.update })
 	return nil
 }
 

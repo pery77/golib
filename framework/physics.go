@@ -68,11 +68,17 @@ type PhysicsWorld struct {
 const cellSize = 64
 
 // stillCell is one square of a PhysicsWorld's still bodies: their numbers,
-// and their triangles in a tree.
+// and their triangles in a tree. A body taken out leaves its triangles in
+// the tree, marked gone with body 0, which questions pass over: making the
+// tree again for each block a game knocks out of a wall of thousands took
+// tens of milliseconds a time. The tree is made again once half its
+// triangles are gone.
 type stillCell struct {
-	key  [2]int32
-	ids  []int
-	tree bvh
+	key   [2]int32
+	ids   []int
+	tree  bvh
+	gone  int             // triangles in the tree marked gone
+	where map[int][]int32 // each body's triangles in the tree, made when one is first taken out
 }
 
 // bvh is a tree of boxes the triangles of some of the world's bodies are
@@ -191,8 +197,10 @@ func NewPhysicsWorld() *PhysicsWorld {
 // AddMesh adds mesh, placed by transform, as solid, and returns its number:
 // what RayHit.Body says, and what Remove and SetTransform take. Meshes are
 // kept in squares of the ground 64 meters a side, each with a tree of its
-// own, so adding or removing one makes only its square's tree again: the
-// many small solids of a level streamed in pieces come and go cheaply.
+// own, so adding one makes only its square's tree again: the many small
+// solids of a level streamed in pieces come and go cheaply. Removing one
+// makes no tree again until half a square's triangles are gone, so a game
+// can knock a building of thousands of blocks down block by block.
 func (w *PhysicsWorld) AddMesh(mesh *Mesh, transform Transform) int {
 	if mesh == nil {
 		reportError(errors.New("golib: PhysicsWorld.AddMesh got a nil mesh: make one with golib.NewBoxMesh or another New...Mesh"))
@@ -341,10 +349,33 @@ func (w *PhysicsWorld) leave(id int, b *physicsBody) {
 	}
 	b.cell = nil
 	c.ids = slices.DeleteFunc(c.ids, func(i int) bool { return i == id })
-	c.tree.dirty = true
 	if len(c.ids) == 0 {
 		delete(w.cells, c.key)
 		w.cellsDirty = true
+		return
+	}
+	if !c.tree.dirty {
+		c.forget(id)
+	}
+}
+
+// forget marks the triangles of the body numbered id gone from c's tree,
+// and has the tree made again once half of them are.
+func (c *stillCell) forget(id int) {
+	if c.where == nil {
+		c.where = map[int][]int32{}
+		for i := range c.tree.triangles {
+			body := c.tree.triangles[i].body
+			c.where[body] = append(c.where[body], int32(i))
+		}
+	}
+	for _, i := range c.where[id] {
+		c.tree.triangles[i].body = 0
+		c.gone++
+	}
+	delete(c.where, id)
+	if c.gone*2 > len(c.tree.triangles) {
+		c.tree.dirty = true
 	}
 }
 
@@ -449,6 +480,7 @@ func (w *PhysicsWorld) build() {
 			continue
 		}
 		c.tree.dirty = false
+		c.gone, c.where = 0, nil
 		slices.Sort(c.ids)
 		c.tree.triangles = c.tree.triangles[:0]
 		for _, id := range c.ids {
@@ -706,7 +738,9 @@ func (w *bvh) near(lo, hi Vector3, visit func(t *physicsTriangle)) {
 		}
 		if n.count > 0 {
 			for i := n.first; i < n.first+n.count; i++ {
-				visit(&w.triangles[i])
+				if w.triangles[i].body != 0 { // 0: gone, its body taken out
+					visit(&w.triangles[i])
+				}
 			}
 			continue
 		}

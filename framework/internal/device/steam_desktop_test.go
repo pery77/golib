@@ -100,3 +100,69 @@ func TestSteamBrowserPaints(t *testing.T) {
 		t.Error("the red page never came back red")
 	}
 }
+
+// A lobby is made, with this player as its owner and only member, and left:
+// that shows the lobby's calls and the layouts of LobbyCreated_t and
+// LobbyEnter_t are Steam's. A message this player sends itself shows the
+// layout of SteamNetworkingMessage_t. It needs the Steam client running
+// and logged in, and is skipped without; it plays Spacewar, app 480.
+func TestSteamLobby(t *testing.T) {
+	if err := loadSteam(); err != nil {
+		t.Skipf("no Steamworks API to try: run golib steam-sdk first (%v)", err)
+	}
+	if _, err := SteamStart(480, false); err != nil {
+		t.Skipf("no Steam to try: %v", err)
+	}
+	defer SteamStop()
+	me := SteamUserID()
+	if me == 0 || SteamUserName(me) == "" {
+		t.Fatalf("this player is %d, %q", me, SteamUserName(me))
+	}
+	if !SteamCreateLobby(4) {
+		t.Fatal("Steam didn't take the request for a lobby")
+	}
+	var events []SteamNetEvent
+	deadline := time.Now().Add(15 * time.Second)
+	for SteamLobby() == 0 && time.Now().Before(deadline) {
+		SteamRunCallbacks()
+		events = append(events, SteamNetEvents()...)
+		time.Sleep(20 * time.Millisecond)
+	}
+	events = append(events, SteamNetEvents()...)
+	t.Logf("events: %+v", events)
+	lobby := SteamLobby()
+	if lobby == 0 {
+		t.Fatal("no lobby after 15 seconds")
+	}
+	created, entered := false, false
+	for _, e := range events {
+		created = created || e.Kind == SteamNetCreated && e.Lobby == lobby && e.Code == steamResultOK
+		entered = entered || e.Kind == SteamNetEntered && e.Lobby == lobby && e.Code == steamEnterSuccess
+	}
+	if !created || !entered {
+		t.Errorf("lobby %d: made %t, entered %t", lobby, created, entered)
+	}
+	if owner := SteamLobbyOwner(); owner != me {
+		t.Errorf("the lobby's owner is %d, not this player, %d", owner, me)
+	}
+	if members := SteamLobbyMembers(); len(members) != 1 || members[0] != me {
+		t.Errorf("the lobby's members are %v, want only %d", members, me)
+	}
+	if !SteamSend(me, []byte("hello"), true) {
+		t.Error("Steam didn't take a message to this player itself")
+	} else {
+		var got []SteamNetMessage
+		for deadline := time.Now().Add(5 * time.Second); len(got) == 0 && time.Now().Before(deadline); {
+			SteamRunCallbacks()
+			got = append(got, SteamReceive()...)
+			time.Sleep(20 * time.Millisecond)
+		}
+		if len(got) != 1 || got[0].From != me || string(got[0].Data) != "hello" {
+			t.Errorf("a message to this player itself came back as %+v", got)
+		}
+	}
+	SteamLeaveLobby()
+	if SteamLobby() != 0 || len(SteamLobbyMembers()) != 0 {
+		t.Error("still in the lobby after leaving it")
+	}
+}

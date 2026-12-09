@@ -31,7 +31,7 @@ For AI agents writing game code with GoLib, and for anyone who wants the whole f
 | Start in the player's language | `golib.ChooseLanguage`, `golib.SystemLanguages` | [The player's language](#the-players-language) |
 | Show which build the player has | `golib.GameVersion` | [The game's version](#the-games-version) |
 | Talk with a character that answers in its own words, with no connection | `golib.NewLanguageModel`, `model.Reply`, `golib.ChatMessage` | [Language models](#language-models) |
-| Unlock Steam's achievements, start in the language chosen in Steam, show a web page such as a stream's player | `golib.SteamUnlockAchievement`, `golib.SteamLanguage`, `golib.NewSteamBrowser`, built with `--tags steam` | [Steam](#steam) |
+| Unlock Steam's achievements, start in the language chosen in Steam, show a web page such as a stream's player, play online with friends through Steam's lobbies | `golib.SteamUnlockAchievement`, `golib.SteamLanguage`, `golib.NewSteamBrowser`, `golib.SteamCreateLobby`, `golib.SteamSend`, built with `--tags steam` | [Steam](#steam) |
 | Read a data file | `golib.ReadAsset` | [Files: the assets folder](#files-the-assets-folder) |
 | End the game | `golib.Quit` | [Quitting](#quitting) |
 
@@ -341,6 +341,29 @@ for _, touch := range input.Touches() {
 ```
 
 `golib shot --input "Touch@40-90:200,600"` puts a finger on the screen from update 40 to update 90, so a shot can check the controls; each `Touch` item is a finger of its own, so two that overlap are two fingers at once.
+
+### Tilting the phone
+
+A game built for Android can be played by tilting the phone, as a marble in a maze is rolled, with its accelerometer. Only Android has it for now: the desktop has none, and a browser's, on a phone, isn't read yet, so a game played that way keeps keys, a stick or fingers for where `ok` is false.
+
+| Name | What it does |
+| --- | --- |
+| `Input.Tilt` | `Tilt() (x, y float32, ok bool)`: the pull of gravity along the screen, x from -1 to 1 to the right and y from -1 to 1 down, like screen coordinates, and whether the device has an accelerometer. 0, 0 for a phone lying flat, 0, 1 for one stood upright, 1, 0 for one on its right edge; it follows the screen however the phone is turned. The values are raw: smooth them. The accelerometer starts the first time a game asks, so the first update or two may read 0, 0, and it is off while the game is in the background. |
+
+Nobody plays holding a phone flat: take the way the player holds it when a round starts as level, and tilt from there.
+
+```go
+if x, y, ok := input.Tilt(); ok {
+	if !s.leveled {
+		s.levelX, s.levelY, s.leveled = x, y, true // as the player holds it now
+	}
+	// A third of the way to on its edge is a full tilt.
+	want := golib.Vector2{X: golib.Clamp((x-s.levelX)*3, -1, 1), Y: golib.Clamp((y-s.levelY)*3, -1, 1)}
+	s.tilt = s.tilt.Add(want.Sub(s.tilt).Scale(0.2)) // smoothed
+}
+```
+
+`golib shot --input "Tilt@30:0.4,0"` tilts the device from update 30 on, to the right; a script with `Tilt` items has an accelerometer from its start, and one without has none.
 
 ### Gamepads
 
@@ -1067,7 +1090,7 @@ A `PhysicsWorld` is what is solid in a 3D world, as triangles: a level from Blen
 | `NewPhysicsWorld` | `NewPhysicsWorld() *PhysicsWorld`: an empty one. |
 | `PhysicsWorld.AddModel` | `AddModel(model *Model, transform Transform) int`: every mesh of a model, at rest, placed by `transform`, and its number. A mesh whose object has the custom property `collide` set to `false` in Blender is left out: water, grass, leaves. Each model gets a tree of its own, made in the background, so adding and removing models, such as the pieces of a city streamed around the player, doesn't make the rest again or hold the game up; a question that reaches a model before its tree is made waits for it. Read the model first, with `Err` in a goroutine, for `AddModel` to take no time. A world with rigid bodies waits for the tree in `AddModel`, since Jolt gets a copy. |
 | `PhysicsWorld.AddMesh` | `AddMesh(mesh *Mesh, transform Transform) int`: a mesh, such as a box scaled into a wall, and its number. |
-| `PhysicsWorld.Remove` | `Remove(id int)`: takes a thing out: a door opened, a wall broken. Rigid bodies at rest on it wake, and fall. |
+| `PhysicsWorld.Remove` | `Remove(id int)`: takes a thing out: a door opened, a wall broken. Rigid bodies at rest on it wake, and fall. Taking out what `AddMesh` added costs next to nothing: its square's tree is made again only once half of what was in it is gone, so a building of thousands of blocks, each a body, can come down block by block without holding the game up. |
 | `PhysicsWorld.SetTransform` | `SetTransform(id int, transform Transform)`: moves a thing, as a lift moves, and carries a `CharacterController` standing on it at its next `Move`: move a lift once each update, before the characters. |
 | `PhysicsWorld.Raycast` | `Raycast(origin, direction Vector3, distance float32) (RayHit, bool)`: where a ray first hits, within `distance` meters, from either side of a surface. With `Camera3D.Ray`, what the mouse points at. |
 | `PhysicsWorld.SphereCast` | `SphereCast(origin, direction Vector3, radius, distance float32) (RayHit, bool)`: the same for a ball `radius` meters across: where its center is when it first touches. |
@@ -1670,6 +1693,7 @@ The settings, with the labels jfxr shows for them. "Over the sound" means from i
 | `Music.Stop` | `Stop()`: ends it; the next `Play` starts from the beginning. |
 | `Music.Playing` | `Playing() bool`: it is playing now, not paused, stopped or waiting for a sound device. |
 | `Music.SetVolume` | `SetVolume(volume float32)`: how loud this music is, from 0 to 1, under `SetVolume`. Around 0.2 to 0.4 keeps it under the sound effects. |
+| `Music.SetPitch` | `SetPitch(pitch float32)`: plays this music faster and higher, or slower and lower, from where it is, without starting it again: 1 as it is, 1.15 a little quicker for danger, 2 twice as fast and an octave up, from 0.25 to 4. It can change every update, and works before the music plays. Speed and pitch go together, as a record played faster does, on the desktop, on Android and in a browser alike. |
 | `Music.Preload` | `Preload()`: makes the tune, or reads the file, now rather than the first time it plays, which would hold the game up for a moment then. Call it on a title or loading screen, or in `main` before `Run`. A mistake it finds stops `Run`, as playing would. |
 | `Music.Err` | `Err() error`: what stopped the music from playing, or nil. For a tune it makes the tune, so a test can check its notes; for a file it tells only what playing it has found so far. |
 
@@ -2110,6 +2134,23 @@ To build a game with Steam:
 | `SteamBrowser.Mouse` | `Mouse(input *Input, area Rectangle)`: in `Update`, passes the mouse to the page while it is over `area`, where the page is drawn, at any scale: moving, the three buttons and the wheel. A click on the page starts its sound, as in any browser. |
 | `SteamBrowser.Click` | `Click(x, y int)`: clicks the left button at x, y of the page, in its pixels, as a player would. The browser takes it as the player's own click, so a page that starts its player on a click starts it with sound, with no click of the player's. |
 | `SteamBrowser.Close` | `Close()`: closes the page, stops its sound and frees its picture. |
+| `SteamCreateLobby` | `SteamCreateLobby(maxPlayers int)`: makes a lobby, Steam's room for the players of one game, for up to `maxPlayers` players, this one included, that friends can join: those invited and those who choose "Join game" on this player in Steam's list of friends. This player leaves any lobby it was in. `SteamLobbyEntered` comes when it is made, or `SteamLobbyFailed`. |
+| `SteamJoinLobby` | `SteamJoinLobby(lobby SteamID)`: enters a lobby, such as a `SteamJoinRequested` event's, leaving any other. `SteamLobbyEntered` comes when this player is in it, or `SteamLobbyFailed`. |
+| `SteamLeaveLobby` | `SteamLeaveLobby()`: leaves the lobby. Its owner leaving gives it to another member: a game the owner keeps ends for everyone then, as the game decides. `Run` leaves it when the game ends. |
+| `SteamInviteFriends` | `SteamInviteFriends()`: opens Steam's overlay on the player's friends, to invite them to the lobby; a friend gets the invitation in Steam's chat. Nothing out of a lobby. |
+| `SteamLobbyEvents` | `SteamLobbyEvents() []SteamLobbyEvent`: what happened to the lobby since the last call. Call it every update while playing online or waiting for an invitation. |
+| `SteamLobbyEvent` | Something that happened to the lobby: `SteamLobbyEvent.Kind`, a `SteamLobbyEventKind`; `SteamLobbyEvent.Lobby`, the lobby; `SteamLobbyEvent.Member`, who joined or left, or whose invitation was accepted; `SteamLobbyEvent.Err`, why, for `SteamLobbyFailed`. |
+| `SteamLobbyEventKind` | `SteamLobbyEntered` (this player is in `Lobby`, made or joined), `SteamLobbyFailed`, `SteamMemberJoined`, `SteamMemberLeft` (it left, or Steam lost it), `SteamJoinRequested` (the player accepted a friend's invitation in Steam, or chose "Join game" on a friend: nothing is joined until the game calls `SteamJoinLobby(e.Lobby)`; a game Steam started for an invitation gets it in its first call). |
+| `SteamLobbyEntered`, `SteamLobbyFailed`, `SteamMemberJoined`, `SteamMemberLeft`, `SteamJoinRequested` | The kinds of `SteamLobbyEvent`, above. |
+| `SteamLobby` | `SteamLobby() SteamID`: the lobby this player is in, or 0. |
+| `SteamLobbyOwner` | `SteamLobbyOwner() SteamID`: who owns the lobby: who made it, until it leaves. The one to keep the game, usually. |
+| `SteamLobbyMembers` | `SteamLobbyMembers() []SteamID`: the players in the lobby, this one included, in the order they came. |
+| `SteamSend` | `SteamSend(to SteamID, data []byte, reliable bool) bool`: sends data to another member, through Steam's relays: no address, no port to open. Reliable messages arrive whole, once and in order, up to 512 KB each; unreliable ones may not arrive, for what is sent again soon anyway, best under 1200 bytes. False without Steam, out of a lobby, or when Steam has too much waiting for that player. |
+| `SteamReceive` | `SteamReceive() []SteamMessage`: the messages the other members sent since the last call, in the order they came. Steam drops what players outside the lobby send. |
+| `SteamMessage` | A message from another member: `SteamMessage.From`, who sent it, and `SteamMessage.Data`, what it sent. |
+| `SteamID` | A player's or a lobby's ID on Steam, a `uint64`; 0 is none. |
+| `SteamUser` | `SteamUser() SteamID`: this player's Steam ID, or 0 without Steam. |
+| `SteamName` | `SteamName(player SteamID) string`: the name a player shows on Steam: this player's, a friend's or a lobby member's. |
 
 ```go
 // When the player wins, wherever the game is sold:
@@ -2127,14 +2168,34 @@ stream.Open("https://example.com/player.html?channel=someone")
 stream.Mouse(input, golib.Rectangle{X: 40, Y: 120, Width: 1280, Height: 720}) // in Update
 screen.DrawImage(stream.Image(), 40, 120)                           // in Draw
 stream.Close()                                                      // when the scene ends
+
+// Online with friends: the host makes a lobby, and everybody reads its events.
+golib.SteamCreateLobby(4)                         // the host, from the menu
+for _, e := range golib.SteamLobbyEvents() {      // in Update, host and friends
+	switch e.Kind {
+	case golib.SteamLobbyEntered:
+		if golib.SteamLobbyOwner() == golib.SteamUser() {
+			golib.SteamInviteFriends()            // the host: Steam's overlay, to invite
+		}
+	case golib.SteamJoinRequested:
+		golib.SteamJoinLobby(e.Lobby)             // a friend accepted the invitation
+	case golib.SteamMemberLeft:
+		// e.Member is gone
+	}
+}
+golib.SteamSend(golib.SteamLobbyOwner(), data, true) // a friend to the host
+for _, m := range golib.SteamReceive() {             // everybody, in Update
+	handle(m.From, m.Data)
+}
 ```
 
 - **Call them in every build.** The same game code builds with and without the tag: an itch.io build or a demo without it never reaches Steam, and the calls cost nothing there.
 - **The achievements are made in Steamworks**, on the game's page at partner.steamgames.com, with their API names, pictures and texts: the game only names them. Spacewar, app 480, has `ACH_WIN_ONE_GAME`, `ACH_WIN_100_GAMES`, `ACH_TRAVEL_FAR_ACCUM` and `ACH_TRAVEL_FAR_SINGLE`.
-- **`Run` starts Steam before the window opens**, as Steam's overlay needs, and stops it when it returns. A dist build that Steam didn't start asks Steam to start it and ends at once, as Valve asks of games sold there: players start it from Steam, and so does `golib run --dist --tags steam`, which ends at once on a machine without Steam.
+- **`Run` starts Steam before the window opens**, as Steam's overlay needs, and stops it when it returns. A dist build that Steam didn't start asks Steam to start it and ends at once, as Valve asks of games sold there: players start it from Steam, and so does `golib run --dist --tags steam`, which ends at once on a machine without Steam. Not with Spacewar's app ID, 480, for which Steam would start Spacewar: such a build starts Steam itself, as a debug build does.
 - **`golib shot` leaves Steam off**, so its shots repeat and unlock nothing on the developer's account; `SteamError` says so.
 - **Steam Cloud needs no code.** Turn on Steam Auto-Cloud in Steamworks for the folder `SaveData` writes in: `GoLib games/<fileName>` under `WinAppDataRoaming` on Windows, `MacAppSupport` on macOS and `LinuxXdgConfigHome` on Linux, with the pattern `*`.
 - **Steam's browser** (`SteamBrowser`) is Chromium, with H.264, VP9, AV1, AAC and Opus, so it plays Twitch's and YouTube's video (tried on 2026-12-02, Steam's Chrome 126). Their players want a page on a real domain around them (YouTube's error 153, Twitch's `parent`): open a page of the game's own site that holds the player, not the player alone. Copying each picture of the page to the graphics card costs some time a frame, more for a larger page.
+- **Online with friends** (`SteamCreateLobby` and the rest): a lobby for friends only, invited from Steam's overlay or joined from Steam's list of friends, and messages carried by Steam's relays, so no player opens a port. GoLib carries bytes and leaves the game the rest: who keeps the game (usually the lobby's owner), what the messages say, and what happens when a player leaves. A member only takes messages from members of its own lobby. To try it before the game has an app ID, use Spacewar's, 480, on two machines with two Steam accounts that are friends: a dist build with app 480 doesn't ask Steam to start it, since Steam would start Spacewar, so its zip can be sent to a friend to try. An invitation only reaches a game that is running: with app 480, the friend starts the game first, then accepts in Steam's chat or chooses "Join game" on the host in Steam's list of friends. Tried on Windows on 2026-12-09: a lobby made, owned and left, and a message to oneself, by `TestSteamLobby`; Linux and macOS, whose structures Steam packs otherwise, are untried.
 - Leaderboards and Steam's stats aren't in GoLib yet.
 
 ## Files: the assets folder
@@ -2309,7 +2370,7 @@ A web build is what a phone plays, so a game meant for one is a game meant for t
 | Hiding or dimming part of an HDRI | Not on the roadmap yet | Paint the HDRI over in a copy made offline, as [examples/sunset](../examples/sunset)'s `sources/skies/lakesky.go` does |
 | Smooth surfaces reflecting each other and what is off the screen; particles in reflections | Not on the roadmap yet | Reflection probes baked in Blender show the level off the screen; a small solid glowing shape under a flame is reflected where its particles aren't |
 | Keeping one thing out of the haze, a thing that casts no shadow, a color for each burst of one `Particles`, and taking one object of a model out of a `PhysicsWorld` | Not on the roadmap yet | A second `Begin3D` pass without haze over the first; a `Particles` for each color; what the game removes added on its own with `AddMesh` or `AddModel` |
-| Steam's leaderboards and stats, and the rest of Steamworks but achievements, the player's language and the Steam Deck | Not built yet: Steamworks is approved (see [docs/roadmap.md](../docs/roadmap.md#decisions)) | Save the best scores with `SaveData` and show them in the game |
+| Steam's leaderboards and stats, and the rest of Steamworks but achievements, the player's language, the Steam Deck, its browser and lobbies with messages | Not built yet: Steamworks is approved (see [docs/roadmap.md](../docs/roadmap.md#decisions)) | Save the best scores with `SaveData` and show them in the game |
 | `.qoa`, `.xm` and `.mod` in a browser | Not planned: browsers cannot decode them | Save the sound as `.wav`, `.ogg` or `.mp3`. For music, put that file next to the `.xm` under the same name: a web build plays it, and the desktop keeps playing the module |
 
 When a game needs one of these, say so to the user and point to [docs/roadmap.md](../docs/roadmap.md), as [AGENTS.md](../AGENTS.md) asks, instead of building an engine to fill the gap.

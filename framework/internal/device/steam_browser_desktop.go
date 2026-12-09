@@ -239,6 +239,9 @@ func steamHandle(msg *steamCallbackMsg) {
 	switch msg.callback {
 	case steamCallCompleted:
 		done := (*steamCallCompletedMsg)(msg.param)
+		if steamNetCallResult(done.call, done.callback) {
+			return
+		}
 		if done.callback != steamHTMLBrowserReady || ev.Ready == nil {
 			return
 		}
@@ -271,6 +274,8 @@ func steamHandle(msg *steamCallbackMsg) {
 		if ev.Restarted != nil {
 			ev.Restarted(p.old, p.browser)
 		}
+	default:
+		steamNetHandle(msg)
 	}
 }
 

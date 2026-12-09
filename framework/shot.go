@@ -122,6 +122,12 @@ type stickMove struct {
 	x, y   float32
 }
 
+// tiltMove tilts the device to x, y from update number update on.
+type tiltMove struct {
+	update int
+	x, y   float32
+}
+
 // wheelTurn turns the mouse wheel by amount notches in update number update.
 type wheelTurn struct {
 	update int
@@ -154,7 +160,8 @@ type inputScript struct {
 	wheel          []wheelTurn
 	touches        []touchHold // one finger each, in the script's order
 	texts          []typing
-	gamepadNames   []typing // gamepad 0's name from an update on, in update order
+	gamepadNames   []typing   // gamepad 0's name from an update on, in update order
+	tilts          []tiltMove // in update order
 }
 
 // typing is text typed in update number update.
@@ -166,7 +173,8 @@ type typing struct {
 // parseInputScript parses an input script: items separated by spaces. Each is
 // Name@update or Name@first-last to hold a key or a button down,
 // Mouse@update:x,y to move the mouse pointer, MouseWheel@update:notches to
-// turn the wheel, GamepadLeftStick@update:x,y or GamepadRightStick@update:x,y
+// turn the wheel, Tilt@update:x,y to tilt the device, as Input.Tilt reads it,
+// GamepadLeftStick@update:x,y or GamepadRightStick@update:x,y
 // to tilt a stick, Touch@update:x,y or Touch@first-last:x,y to put a finger
 // on the touch screen, or Type@update:text to type text, where \s is a space
 // and \\ a backslash, since a space ends the item. Names are those of the Key
@@ -214,6 +222,13 @@ func parseInputScript(script string) (inputScript, error) {
 			text = strings.NewReplacer(`\\`, `\`, `\s`, " ").Replace(text)
 			s.gamepadNames = append(s.gamepadNames, typing{update: update, text: text})
 			continue
+		case strings.EqualFold(name, "Tilt"):
+			update, x, y, ok := parsePointAt(when)
+			if !ok || x < -1 || x > 1 || y < -1 || y > 1 {
+				return inputScript{}, inputScriptError(item, "Tilt@update:x,y tilts the device, with x and y from -1 to 1 as Input.Tilt gives them, such as Tilt@10:0.3,0")
+			}
+			s.tilts = append(s.tilts, tiltMove{update: update, x: x, y: y})
+			continue
 		case strings.EqualFold(name, "MouseWheel"):
 			update, amount, ok := parseAmountAt(when)
 			if !ok {
@@ -253,6 +268,7 @@ func parseInputScript(script string) (inputScript, error) {
 	sort.SliceStable(s.moves, func(i, j int) bool { return s.moves[i].update < s.moves[j].update })
 	sort.SliceStable(s.sticks, func(i, j int) bool { return s.sticks[i].update < s.sticks[j].update })
 	sort.SliceStable(s.gamepadNames, func(i, j int) bool { return s.gamepadNames[i].update < s.gamepadNames[j].update })
+	sort.SliceStable(s.tilts, func(i, j int) bool { return s.tilts[i].update < s.tilts[j].update })
 	return s, nil
 }
 
@@ -392,6 +408,15 @@ func (s inputScript) at(update int) Input {
 		if t.update == update {
 			in.typed += t.text
 		}
+	}
+
+	// A script that tilts the device has an accelerometer from its start.
+	in.hasTilt = len(s.tilts) > 0
+	for _, tilt := range s.tilts {
+		if tilt.update > update {
+			break
+		}
+		in.tiltX, in.tiltY = tilt.x, tilt.y
 	}
 
 	if len(s.gamepadButtons) == 0 && len(s.sticks) == 0 && len(s.gamepadNames) == 0 {
@@ -580,6 +605,9 @@ func (s inputScript) String() string {
 	}
 	for _, n := range s.gamepadNames {
 		items = append(items, item{n.update, fmt.Sprintf("GamepadName@%d:%s", n.update, escape(n.text))})
+	}
+	for _, t := range s.tilts {
+		items = append(items, item{t.update, fmt.Sprintf("Tilt@%d:%s,%s", t.update, number(t.x), number(t.y))})
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].update < items[j].update })
 	texts := make([]string, len(items))

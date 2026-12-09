@@ -54,3 +54,41 @@ func SteamBrowserMouseMove(browser uint32, x, y int)                {}
 func SteamBrowserMouseButton(browser uint32, button int, down bool) {}
 func SteamBrowserWheel(browser uint32, delta int)                   {}
 func SteamBrowserFocus(browser uint32, focus bool)                  {}
+
+// Playing together through Steam, without Steam: no lobby and no messages.
+
+// The kinds of SteamNetEvent.
+const (
+	SteamNetCreated = 1 + iota
+	SteamNetEntered
+	SteamNetJoined
+	SteamNetLeft
+	SteamNetJoinRequest
+)
+
+// SteamNetEvent is something Steam said about the lobby.
+type SteamNetEvent struct {
+	Kind  int
+	Lobby uint64
+	User  uint64
+	Code  uint32
+}
+
+// SteamNetMessage is a message from another player.
+type SteamNetMessage struct {
+	From uint64
+	Data []byte
+}
+
+func SteamUserID() uint64                                  { return 0 }
+func SteamUserName(user uint64) string                     { return "" }
+func SteamCreateLobby(members int) bool                    { return false }
+func SteamJoinLobby(lobby uint64) bool                     { return false }
+func SteamLeaveLobby()                                     {}
+func SteamLobby() uint64                                   { return 0 }
+func SteamLobbyOwner() uint64                              { return 0 }
+func SteamLobbyMembers() []uint64                          { return nil }
+func SteamInviteDialog() bool                              { return false }
+func SteamNetEvents() []SteamNetEvent                      { return nil }
+func SteamSend(to uint64, data []byte, reliable bool) bool { return false }
+func SteamReceive() []SteamNetMessage                      { return nil }

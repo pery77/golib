@@ -152,3 +152,41 @@ func TestMusicPlaysAnotherFileWithADevice(t *testing.T) {
 		t.Errorf("reported error: %v", err)
 	}
 }
+
+// SetPitch keeps what it is given within 0.25 and 4 before the music plays,
+// and changes the music as it plays, with a sound device, without an error.
+func TestMusicSetPitch(t *testing.T) {
+	theme := NewMusic("music/theme.wav")
+	for _, c := range []struct{ asked, kept float32 }{{1.15, 1.15}, {0, 0.25}, {9, 4}, {1, 1}} {
+		theme.SetPitch(c.asked)
+		if theme.pitch != c.kept {
+			t.Errorf("SetPitch(%v) kept %v, want %v", c.asked, theme.pitch, c.kept)
+		}
+	}
+	if audio.isReady() {
+		t.Skip("a sound device is open")
+	}
+	SetVolume(0) // silent
+	audio.open()
+	t.Cleanup(func() {
+		audio.close()
+		SetVolume(1)
+	})
+	if !audio.isReady() {
+		t.Skip("this machine has no sound device")
+	}
+	useAssets(t, map[string][]byte{"music/theme.wav": wav(SoundSpec{Duration: 0.2}.resolve().samples())})
+	theme.SetPitch(1.15) // before it plays
+	theme.Play()
+	t.Cleanup(theme.unload)
+	theme.SetPitch(0.8) // while it plays
+	if !theme.Playing() || theme.Err() != nil {
+		t.Fatalf("playing %v, error %v, want it playing", theme.Playing(), theme.Err())
+	}
+	if err := audio.updateMusic(); err != nil {
+		t.Errorf("updating the music: %v", err)
+	}
+	if err := takeError(); err != nil {
+		t.Errorf("reported error: %v", err)
+	}
+}

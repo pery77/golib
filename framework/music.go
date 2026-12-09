@@ -62,6 +62,7 @@ type Music struct {
 	playing bool
 	paused  bool
 	volume  float32
+	pitch   float32 // what SetPitch was given; 0 plays it as it is
 	err     error
 }
 
@@ -180,6 +181,19 @@ func (m *Music) SetVolume(volume float32) {
 	}
 }
 
+// SetPitch plays this music faster and higher, or slower and lower: 1 as it
+// is, 1.5 half as fast again and a fifth higher, 2 twice as fast and an
+// octave up, from 0.25 to 4. It changes the music playing now, from where it is,
+// without starting it again, so it can follow the game every update, such as
+// quicker music while the player is in danger. It works before the music
+// plays.
+func (m *Music) SetPitch(pitch float32) {
+	m.pitch = max(0.25, min(pitch, 4))
+	if m.loaded {
+		device.SetMusicPitch(m.stream, m.pitch)
+	}
+}
+
 // load reads the music the first time it plays, and reports whether it is
 // ready. A failure is kept in m.err, which Run reports, and is not tried again.
 func (m *Music) load() bool {
@@ -208,6 +222,9 @@ func (m *Music) load() bool {
 	}
 	m.data, m.stream, m.loaded = data, stream, true
 	device.SetMusicVolume(stream, m.volume)
+	if m.pitch != 0 {
+		device.SetMusicPitch(stream, m.pitch)
+	}
 	return true
 }
 

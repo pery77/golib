@@ -11,10 +11,15 @@ package device
 // working; when GoLib moves to new ones, these change with them (see
 // docs/tooling.md#steamworks).
 const (
-	steamUserStatsInterface   = "SteamAPI_SteamUserStats_v013"
-	steamAppsInterface        = "SteamAPI_SteamApps_v009"
-	steamUtilsInterface       = "SteamAPI_SteamUtils_v011"
-	steamHTMLSurfaceInterface = "SteamAPI_SteamHTMLSurface_v005"
+	steamUserStatsInterface       = "SteamAPI_SteamUserStats_v013"
+	steamAppsInterface            = "SteamAPI_SteamApps_v009"
+	steamUtilsInterface           = "SteamAPI_SteamUtils_v011"
+	steamHTMLSurfaceInterface     = "SteamAPI_SteamHTMLSurface_v005"
+	steamUserInterface            = "SteamAPI_SteamUser_v023"
+	steamFriendsInterface         = "SteamAPI_SteamFriends_v018"
+	steamMatchmakingInterface     = "SteamAPI_SteamMatchmaking_v009"
+	steamMessagesInterface        = "SteamAPI_SteamNetworkingMessages_SteamAPI_v002"
+	steamNetworkingUtilsInterface = "SteamAPI_SteamNetworkingUtils_SteamAPI_v004"
 )
 
 // The results of SteamAPI_InitFlat, ESteamAPIInitResult.

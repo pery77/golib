@@ -173,12 +173,18 @@ func Time() float64 {
 
 // WindowSize returns the size of the window's drawing area, in pixels.
 func WindowSize() (width, height int) {
+	if width, height, ok := phoneWindow(); ok {
+		return width, height
+	}
 	return rl.GetScreenWidth(), rl.GetScreenHeight()
 }
 
 // FramebufferSize is the drawing surface in physical pixels, which can be
 // larger than WindowSize on a high-density desktop display.
 func FramebufferSize() (width, height int) {
+	if width, height, ok := phoneWindow(); ok {
+		return width, height
+	}
 	return rl.GetRenderWidth(), rl.GetRenderHeight()
 }
 

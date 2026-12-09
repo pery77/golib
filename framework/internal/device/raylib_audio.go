@@ -187,6 +187,12 @@ func SetMusicVolume(music Music, volume float32) {
 	rl.SetMusicVolume(music, volume)
 }
 
+// SetMusicPitch plays a music faster and higher, or slower and lower: 1 as
+// it is, 2 twice as fast and an octave up.
+func SetMusicPitch(music Music, pitch float32) {
+	rl.SetMusicPitch(music, pitch)
+}
+
 // MusicPlaying reports whether a music is playing now.
 func MusicPlaying(music Music) bool {
 	return rl.IsMusicStreamPlaying(music)

@@ -72,6 +72,12 @@ func TouchScreen() bool {
 	return false
 }
 
+// Tilt returns the pull of gravity along the screen and whether the machine
+// has an accelerometer, which a computer hasn't: 0, 0 and false.
+func Tilt() (x, y float32, ok bool) {
+	return 0, 0, false
+}
+
 // windowRequest returns the size OpenWindow asks raylib for, which on the
 // desktop is the size the game asked for.
 func windowRequest(width, height int) (int, int) {
@@ -151,3 +157,12 @@ func reportGLErrors(after string) {}
 // checkFramebuffer does nothing on the desktop, where every framebuffer
 // GoLib makes is complete.
 func checkFramebuffer(what string) {}
+
+// phoneWindow is for Android, where raylib doesn't follow the window as it
+// turns: on the desktop raylib's sizes are the window's.
+func phoneWindow() (width, height int, ok bool) {
+	return 0, 0, false
+}
+
+// followPhoneWindow is nothing on the desktop: see phoneWindow.
+func followPhoneWindow() {}
