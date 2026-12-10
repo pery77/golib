@@ -18,7 +18,7 @@ func fakeSDK(version string) map[string]string {
 		"sdk/redistributable_bin/linux64/libsteam_api.so":    "linux64 " + version,
 		"sdk/redistributable_bin/linuxarm64/libsteam_api.so": "linuxarm64 " + version,
 		"sdk/redistributable_bin/linux32/libsteam_api.so":    "linux32, which GoLib doesn't build for",
-		"sdk/redistributable_bin/osx/libsteam_api.dylib":     "osx " + version,
+		"sdk/redistributable_bin/osx/libsteam_api.dylib":     fakeUniversal("osx " + version),
 		"sdk/redistributable_bin/steam_api.dll":              "32-bit Windows",
 	}
 }
@@ -36,7 +36,7 @@ func TestSteamSDK(t *testing.T) {
 		"win64/steam_api64.dll":      "steam_api64.dll 1.64",
 		"linux64/libsteam_api.so":    "linux64 1.64",
 		"linuxarm64/libsteam_api.so": "linuxarm64 1.64",
-		"osx/libsteam_api.dylib":     "osx 1.64",
+		"osx/libsteam_api.dylib":     fakeUniversal("osx 1.64"),
 		"VERSION":                    "1.64\n",
 	}
 	checkSteamworks(t, tp, want)
@@ -62,7 +62,7 @@ func TestSteamSDK(t *testing.T) {
 	checkSteamworks(t, tp, map[string]string{
 		"win64/steam_api64.dll":   "steam_api64.dll 1.65",
 		"linux64/libsteam_api.so": "linux64 1.65",
-		"osx/libsteam_api.dylib":  "osx 1.65",
+		"osx/libsteam_api.dylib":  fakeUniversal("osx 1.65"),
 		"VERSION":                 "1.65\n",
 	})
 	if !strings.Contains(tp.stdout.String(), "[warn] the SDK has no redistributable_bin/linuxarm64/libsteam_api.so") {
@@ -238,13 +238,13 @@ func TestSteamInTheMacOSApp(t *testing.T) {
 	}
 	app := tp.c.path("build", "rocks", "dist", "rocks", "Rocks.app")
 	frameworks := readFolder(t, filepath.Join(app, "Contents", "Frameworks"))
-	if frameworks["libsteam_api.dylib"] != "osx 1.64" || len(frameworks) != 1 {
-		t.Errorf("Rocks.app/Contents/Frameworks/ holds %q, want libsteam_api.dylib", frameworks)
+	if frameworks["libsteam_api.dylib"] != fakeUniversal("osx 1.64") || len(frameworks) != 2 {
+		t.Errorf("Rocks.app/Contents/Frameworks/ holds %q, want libsteam_api.dylib, as the SDK has it, beside libffi", frameworks)
 	}
 	if _, err := os.Stat(filepath.Join(app, "Contents", "MacOS", steamAppIDFile)); err == nil {
 		t.Error("the app carries steam_appid.txt")
 	}
-	want := []string{filepath.Join(app, "Contents", "Frameworks", "libsteam_api.dylib"), app}
+	want := []string{filepath.Join(app, "Contents", "Frameworks", macLibffiName), filepath.Join(app, "Contents", "Frameworks", "libsteam_api.dylib"), app}
 	if !slices.Equal(tp.signed, want) {
 		t.Errorf("signed %q, want %q", tp.signed, want)
 	}

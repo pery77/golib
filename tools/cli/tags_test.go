@@ -24,7 +24,7 @@ func TestTagsReachEveryBuild(t *testing.T) {
 		{"shot", "windows", (*cli).shot, []string{"30", "--tags", "demo,itch,demo"}, []string{"build", debug}},
 		{"test", "windows", (*cli).test, []string{"rocks", "--tags", "demo,itch"}, []string{"vet", debug}},
 		{"dist", "windows", (*cli).dist, []string{"--tags", "demo,itch"}, []string{"list", "-deps", "-tags=golib_dist,raylib_no_embed,ffi_no_embed,demo,itch"}},
-		{"dist on macOS", "darwin", (*cli).dist, []string{"--tags", "demo,itch"}, []string{"list", "-deps", "-tags=golib_dist,demo,itch"}},
+		{"dist on macOS", "darwin", (*cli).dist, []string{"--tags", "demo,itch"}, []string{"list", "-deps", "-tags=golib_dist,ffi_no_embed,demo,itch"}},
 		{"run --dist", "linux", (*cli).run, []string{"--dist", "--tags", "demo,itch"}, []string{"list", "-deps", "-tags=golib_dist,raylib_no_embed,ffi_no_embed,demo,itch"}},
 	}
 	for _, tt := range tests {

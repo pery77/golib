@@ -93,12 +93,33 @@ func (c *cli) syncLLM() {
 		}
 		return
 	}
-	stamp := filepath.Join(dir, "release.sha256")
-	if data, err := os.ReadFile(stamp); err == nil && strings.TrimSpace(string(data)) == sum && isFile(filepath.Join(dir, c.llmName())) {
+	if c.llmReady(sum, dir) {
 		c.check("ok", fmt.Sprintf("GoLib's library for language models %s in .tools/llm/", llmRelease))
 		return
 	}
-	url := fmt.Sprintf("https://github.com/%s/releases/download/%s/golibllm-%s-%s.zip", nativeRepository, llmRelease, c.goos, c.goarch)
+	if err := c.fetchLLM(platform, sum, dir); err != nil {
+		c.check("fail", fmt.Sprintf("cannot download GoLib's library for language models %s: %v", llmRelease, err))
+		return
+	}
+	c.check("ok", fmt.Sprintf("GoLib's library for language models %s downloaded into .tools/llm/", llmRelease))
+}
+
+// llmReady says whether dir already holds the release of golibllm whose zip
+// has the SHA-256 sum, as its release.sha256 records.
+func (c *cli) llmReady(sum, dir string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, "release.sha256"))
+	return err == nil && strings.TrimSpace(string(data)) == sum && isFile(filepath.Join(dir, c.llmName()))
+}
+
+// fetchLLM makes sure dir holds golibllm's release for platform, whose zip
+// has the SHA-256 sum, downloading and unpacking it there, after emptying
+// dir, unless it is there already.
+func (c *cli) fetchLLM(platform, sum, dir string) error {
+	if c.llmReady(sum, dir) {
+		return nil
+	}
+	system, arch, _ := strings.Cut(platform, "/")
+	url := fmt.Sprintf("https://github.com/%s/releases/download/%s/golibllm-%s-%s.zip", nativeRepository, llmRelease, system, arch)
 	data, err := c.download(url)
 	if err == nil && sha256Hex(data) != sum {
 		err = fmt.Errorf("%s isn't the file GoLib expects: its SHA-256 is %s, not %s", url, sha256Hex(data), sum)
@@ -107,13 +128,9 @@ func (c *cli) syncLLM() {
 		err = unzipInto(data, dir)
 	}
 	if err == nil {
-		err = os.WriteFile(stamp, []byte(sum+"\n"), 0o644)
+		err = os.WriteFile(filepath.Join(dir, "release.sha256"), []byte(sum+"\n"), 0o644)
 	}
-	if err != nil {
-		c.check("fail", fmt.Sprintf("cannot download GoLib's library for language models %s: %v", llmRelease, err))
-		return
-	}
-	c.check("ok", fmt.Sprintf("GoLib's library for language models %s downloaded into .tools/llm/", llmRelease))
+	return err
 }
 
 // unzipInto empties dir and puts the files of a zip in it, flat.
@@ -151,7 +168,13 @@ func unzipInto(data []byte, dir string) error {
 
 // llmFiles are the files of .tools/llm/ a game carries: the libraries.
 func (c *cli) llmFiles() []string {
-	entries, err := os.ReadDir(c.llmDir())
+	return c.llmFilesIn(c.llmDir())
+}
+
+// llmFilesIn are the libraries in dir, a folder golibllm's release is
+// unpacked in.
+func (c *cli) llmFilesIn(dir string) []string {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
@@ -163,7 +186,7 @@ func (c *cli) llmFiles() []string {
 		if e.IsDir() || !library {
 			continue
 		}
-		files = append(files, filepath.Join(c.llmDir(), name))
+		files = append(files, filepath.Join(dir, name))
 	}
 	sort.Strings(files)
 	return files

@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -59,21 +60,37 @@ func TestRigidBodiesBringJolt(t *testing.T) {
 func TestRigidBodiesInTheMacOSApp(t *testing.T) {
 	tp := newTestProject(t, "darwin", "rocks")
 	tp.rigidBodies = true
-	writeFile(t, tp.c.nativeFile(), "golibnative")
+	// This Mac's copy is the one golib setup put in .tools/native/; the
+	// other processor's is downloaded for the universal app.
+	writeFile(t, tp.c.nativeFile(), fakeMachO("amd64", "golibnative"))
 	if code := tp.c.dist(nil); code != 0 {
 		t.Fatalf("exit code %d, output:\n%s", code, tp.stdout.String())
 	}
 	app := tp.c.path("build", "rocks", "dist", "rocks", "rocks.app")
 	frameworks := readFolder(t, filepath.Join(app, "Contents", "Frameworks"))
-	if frameworks["golibnative.dylib"] != "golibnative" || len(frameworks) != 1 {
-		t.Errorf("rocks.app/Contents/Frameworks/ holds %q, want golibnative.dylib", frameworks)
+	got := machOContents(frameworks["golibnative.dylib"])
+	if got["amd64"] != "golibnative" || got["arm64"] != "golibnative for darwin/arm64" || len(got) != 2 || len(frameworks) != 2 {
+		t.Errorf("rocks.app/Contents/Frameworks/ holds %q, want golibnative.dylib, universal, beside libffi", frameworks)
 	}
-	want := []string{filepath.Join(app, "Contents", "Frameworks", "golibnative.dylib"), app}
-	if len(tp.signed) != 2 || tp.signed[0] != want[0] || tp.signed[1] != want[1] {
+	if want := "[ok]   GoLib's native library " + nativeRelease + " for darwin/arm64 downloaded into .tools/native/darwin-arm64/, for the app's copy for arm64\n"; !strings.Contains(tp.stdout.String(), want) {
+		t.Errorf("output:\n%s\nwant it to say:\n%s", tp.stdout.String(), want)
+	}
+	want := []string{filepath.Join(app, "Contents", "Frameworks", macLibffiName), filepath.Join(app, "Contents", "Frameworks", "golibnative.dylib"), app}
+	if !slices.Equal(tp.signed, want) {
 		t.Errorf("signed %q, want %q", tp.signed, want)
 	}
 	if notices := tp.folder(t, "rocks")[noticesFile]; !strings.Contains(notices, "rocks.app/Contents/Frameworks/golibnative.dylib: GoLib's native library") {
 		t.Errorf("%s doesn't say where Jolt is:\n%s", noticesFile, notices)
+	}
+
+	// Without a release for the other processor, nor a copy built by hand,
+	// the app isn't made, rather than made for one processor only.
+	tp = newTestProject(t, "darwin", "rocks")
+	tp.rigidBodies = true
+	writeFile(t, tp.c.nativeFile(), fakeMachO("amd64", "golibnative"))
+	delete(tp.c.natives, "darwin/arm64")
+	if code := tp.c.dist(nil); code != 1 || !strings.Contains(tp.stdout.String(), "has no GoLib native library for darwin/arm64, which a universal app needs: build one into .tools/native/darwin-arm64/golibnative.dylib") {
+		t.Errorf("without darwin/arm64: exit code %d, output:\n%s", code, tp.stdout.String())
 	}
 }
 

@@ -5,6 +5,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"debug/macho"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"image"
@@ -44,7 +46,9 @@ type testProject struct {
 	signed    []string // the macOS apps signed, by path
 	signError error    // what signing an app returns
 
-	rigidBodies bool // the games built make worlds of rigid bodies
+	rigidBodies    bool // the games built make worlds of rigid bodies
+	languageModels bool // the games built load language models
+	ffiRenamed     bool // the ffi module has no variable filename for -X to set
 
 	served    map[string]string // the files download finds, by URL
 	downloads []string          // the URLs downloaded
@@ -83,7 +87,11 @@ func newTestProject(t *testing.T, goos string, games ...string) *testProject {
 	writeFile(t, filepath.Join(ffi.Dir, "README.md"), "not a license\n")
 	writeFile(t, filepath.Join(ffi.Dir, "assets", "libffi", "LICENSE"), "libffi's license\n")
 	for platform, file := range libffiFiles {
-		writeFile(t, filepath.Join(ffi.Dir, filepath.FromSlash(file)), "libffi for "+platform)
+		content := "libffi for " + platform
+		if system, arch, _ := strings.Cut(platform, "/"); system == "darwin" {
+			content = fakeMachO(arch, content)
+		}
+		writeFile(t, filepath.Join(ffi.Dir, filepath.FromSlash(file)), content)
 	}
 
 	tp := &testProject{shotsTaken: -1, modules: []goModule{
@@ -104,19 +112,25 @@ func newTestProject(t *testing.T, goos string, games ...string) *testProject {
 	// Jolt's files are served from here, as fakes with their own checksums.
 	tp.served = map[string]string{}
 	p.natives = map[string]string{}
-	for _, platform := range []string{"windows/amd64", "linux/amd64", "darwin/amd64"} {
+	for _, platform := range []string{"windows/amd64", "linux/amd64", "darwin/amd64", "darwin/arm64"} {
 		system, arch, _ := strings.Cut(platform, "/")
 		ext := map[string]string{"windows": ".dll", "linux": ".so", "darwin": ".dylib"}[system]
 		content := "golibnative for " + platform
+		if system == "darwin" {
+			content = fakeMachO(arch, content)
+		}
 		tp.served["https://github.com/"+nativeRepository+"/releases/download/"+nativeRelease+"/golibnative-"+system+"-"+arch+ext] = content
 		p.natives[platform] = sha256Hex([]byte(content))
 	}
 	// golibllm's zips too: the library and, on Windows, a backend beside it.
 	p.llms = map[string]string{}
-	for _, platform := range []string{"windows/amd64", "linux/amd64", "darwin/amd64"} {
+	for _, platform := range []string{"windows/amd64", "linux/amd64", "darwin/amd64", "darwin/arm64"} {
 		system, arch, _ := strings.Cut(platform, "/")
 		ext := map[string]string{"windows": ".dll", "linux": ".so", "darwin": ".dylib"}[system]
 		files := map[string]string{"golibllm" + ext: "golibllm for " + platform}
+		if system == "darwin" {
+			files["golibllm"+ext] = fakeMachO(arch, files["golibllm"+ext])
+		}
 		if system == "windows" {
 			files["ggml-cpu-haswell.dll"] = "a backend"
 		}
@@ -159,11 +173,31 @@ func (tp *testProject) fakeGo(t *testing.T, call goCall) ([]byte, error) {
 			tp.resources[filepath.Base(path)] = data
 		}
 		output := args[slices.Index(args, "-o")+1]
+		content := "the game"
 		if tp.rigidBodies {
-			writeFile(t, output, "the game, with "+physicsMarker)
-		} else {
-			writeFile(t, output, "the game")
+			content = "the game, with " + physicsMarker
 		}
+		if tp.languageModels {
+			content += ", with " + llmMarker
+		}
+		// What -X gives ffi's filename is in the executable, as a string.
+		if i := slices.IndexFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "-ldflags=") }); i >= 0 && !tp.ffiRenamed {
+			if _, value, found := strings.Cut(args[i], ffiModule+".filename="); found {
+				value, _, _ = strings.Cut(value, " ")
+				content += ", loading " + value
+			}
+		}
+		// A build for macOS is a Mach-O file, for the processor asked for.
+		if slices.Contains(call.env, "GOOS=darwin") {
+			arch := ""
+			for _, v := range call.env {
+				if a, found := strings.CutPrefix(v, "GOARCH="); found {
+					arch = a
+				}
+			}
+			content = fakeMachO(arch, content)
+		}
+		writeFile(t, output, content)
 	case "list":
 		var values []any
 		if args[1] == "-m" {
@@ -283,6 +317,49 @@ func writeFile(t *testing.T, path, content string) {
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// fakeMachO returns a Mach-O file for arch processors, amd64 or arm64, with
+// no load commands, followed by content: what fakes of macOS programs and
+// libraries hold.
+func fakeMachO(arch, content string) string {
+	cpu := map[string]uint32{"amd64": 0x01000007, "arm64": 0x0100000c}[arch]
+	le := binary.LittleEndian
+	header := le.AppendUint32(nil, 0xfeedfacf) // a 64-bit Mach-O file
+	header = le.AppendUint32(header, cpu)
+	header = le.AppendUint32(header, 3) // its subtype: all of them
+	header = le.AppendUint32(header, 2) // an executable
+	header = append(header, make([]byte, 16)...)
+	return string(header) + content
+}
+
+// fakeUniversal returns a universal file with a fakeMachO for each of
+// macArchs, each with content.
+func fakeUniversal(content string) string {
+	var files [][]byte
+	for _, arch := range macArchs {
+		files = append(files, []byte(fakeMachO(arch, content)))
+	}
+	joined, err := universal(files...)
+	if err != nil {
+		panic(err)
+	}
+	return string(joined)
+}
+
+// machOContents returns what follows the header of each copy in a
+// universal file of fakeMachO's, by processor, or of data itself as "" when
+// it isn't one.
+func machOContents(data string) map[string]string {
+	found, err := machOSlices([]byte(data))
+	if err != nil {
+		return map[string]string{"": data}
+	}
+	contents := map[string]string{}
+	for _, s := range found {
+		contents[machOArch(macho.Cpu(s.cpu))] = string(s.data[32:])
+	}
+	return contents
 }
 
 // writeArchive writes a .tar.gz file that holds one file.

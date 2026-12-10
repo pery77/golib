@@ -414,18 +414,30 @@ func TestDistMacOS(t *testing.T) {
 	}
 	want := `[info] games/rocks has no game.json, so the executable's details say "rocks", version 0.0.0: add one to set the title, version and author (see docs/tooling.md)
 [info] games/rocks has no icon.png, so the game shows macOS's default icon: add a square PNG, ideally 256 by 256 pixels
-[ok]   built games/rocks into build/rocks/dist/rocks/rocks.app
+[ok]   built games/rocks into build/rocks/dist/rocks/rocks.app, universal: one app for Macs with Apple silicon and with Intel processors
 [ok]   wrote THIRD-PARTY-LICENSES.txt next to it, with the licenses of Go 1.27.1, jfxr, github.com/ebitengine/purego v0.10.0, github.com/gen2brain/raylib-go/raylib v0.60.1, github.com/jupiterrider/ffi v0.7.0, raylib 6.0 and libffi
-[ok]   zipped build/rocks/dist/rocks/ into build/rocks/dist/rocks-0.0.0-macos-amd64.zip (0.0 MB): share this file
-[info] players unzip it and open rocks.app, which carries libraylib.6.0.0.dylib and libffi.8.dylib inside, and copies them into the player's ~/Library/Caches folder when it first starts. What the game saves with golib.SaveData, and crash.txt if it crashes, goes in ~/Library/Application Support/GoLib games/rocks. No Apple developer account signs the app, so the first time macOS stops it: players open it from System Settings, Privacy & Security, Open Anyway
+[ok]   zipped build/rocks/dist/rocks/ into build/rocks/dist/rocks-0.0.0-macos-universal.zip (0.0 MB): share this file
+[info] players unzip it and open rocks.app, on a Mac with Apple silicon or an Intel processor, which runs its own copy of the game, without Rosetta. The app carries libraylib.6.0.0.dylib inside, and copies it into the player's ~/Library/Caches folder when it first starts, and loads libffi.8.dylib from Contents/Frameworks/. What the game saves with golib.SaveData, and crash.txt if it crashes, goes in ~/Library/Application Support/GoLib games/rocks. No Apple developer account signs the app, so the first time macOS stops it: players open it from System Settings, Privacy & Security, Open Anyway
 `
 	if !strings.HasPrefix(tp.stdout.String(), want) {
 		t.Errorf("output:\n%s\nwant it to start with:\n%s", tp.stdout.String(), want)
 	}
-	// The libraries stay embedded: no raylib_no_embed and ffi_no_embed.
-	wantBuild := []string{"build", "-trimpath", "-tags=golib_dist", "-ldflags=-s -w -X golib.saveName=rocks", "-o", tp.c.path("build", "rocks", "dist", "rocks", "rocks"), "."}
-	if builds := tp.builds(); len(builds) != 1 || !slices.Equal(builds[0], wantBuild) {
-		t.Errorf("go builds = %q, want one: %q", builds, wantBuild)
+	// A build for each processor. raylib, universal, stays embedded: no
+	// raylib_no_embed. libffi is loaded from the app's Frameworks folder.
+	var builds []goCall
+	for _, call := range tp.calls {
+		if call.args[0] == "build" {
+			builds = append(builds, call)
+		}
+	}
+	if len(builds) != len(macArchs) {
+		t.Fatalf("go builds = %+v, want one for each of %q", builds, macArchs)
+	}
+	for i, arch := range macArchs {
+		wantBuild := []string{"build", "-trimpath", "-tags=golib_dist,ffi_no_embed", "-ldflags=-s -w -X golib.saveName=rocks -X github.com/jupiterrider/ffi.filename=@executable_path/../Frameworks/libffi.8.dylib", "-o", tp.c.path("build", "rocks", "dist", "rocks", "rocks-"+arch), "."}
+		if wantEnv := []string{"GOOS=darwin", "GOARCH=" + arch}; !slices.Equal(builds[i].args, wantBuild) || !slices.Equal(builds[i].env, wantEnv) {
+			t.Errorf("go build %d = %q with %q, want %q with %q", i, builds[i].args, builds[i].env, wantBuild, wantEnv)
+		}
 	}
 	folder := tp.folder(t, "rocks")
 	if len(folder) != 1 {
@@ -433,15 +445,15 @@ func TestDistMacOS(t *testing.T) {
 	}
 	for _, part := range []string{
 		"\nraylib 6.0\nhttps://www.raylib.com\nBuilt into rocks, from github.com/gen2brain/raylib-go/raylib v0.60.1\n",
-		"\nlibffi\nhttps://sourceware.org/libffi/\nBuilt into rocks, from github.com/jupiterrider/ffi v0.7.0\n",
+		"\nlibffi\nhttps://sourceware.org/libffi/\nrocks.app/Contents/Frameworks/libffi.8.dylib, from github.com/jupiterrider/ffi v0.7.0\n",
 	} {
 		if !strings.Contains(folder[noticesFile], part) {
 			t.Errorf("%s doesn't contain %q", noticesFile, part)
 		}
 	}
 
-	// The executable is in the app, which has no icon without icon.png, and
-	// is signed.
+	// The executable is in the app, universal, beside libffi, universal too.
+	// The app has no icon without icon.png, and is signed after libffi.
 	app := tp.c.path("build", "rocks", "dist", "rocks", "rocks.app")
 	contents := readFolder(t, filepath.Join(app, "Contents"))
 	if len(contents) != 1 || !strings.Contains(contents["Info.plist"], "<key>CFBundleExecutable</key>\n\t<string>rocks</string>") {
@@ -450,14 +462,22 @@ func TestDistMacOS(t *testing.T) {
 	if strings.Contains(contents["Info.plist"], "CFBundleIconFile") {
 		t.Error("Info.plist names an icon, but the game has no icon.png")
 	}
-	if macOS := readFolder(t, filepath.Join(app, "Contents", "MacOS")); len(macOS) != 1 || macOS["rocks"] != "the game" {
-		t.Errorf("rocks.app/Contents/MacOS/ holds %q, want the executable only", macOS)
+	macOS := readFolder(t, filepath.Join(app, "Contents", "MacOS"))
+	if got := machOContents(macOS["rocks"]); len(macOS) != 1 || len(got) != 2 || got["amd64"] != "the game, loading "+macLibffiPath || got["arm64"] != "the game, loading "+macLibffiPath {
+		t.Errorf("rocks.app/Contents/MacOS/ holds %q, want the executable only, with a copy for amd64 and one for arm64", macOS)
+	}
+	frameworks := readFolder(t, filepath.Join(app, "Contents", "Frameworks"))
+	if got := machOContents(frameworks[macLibffiName]); len(frameworks) != 1 || got["amd64"] != "libffi for darwin/amd64" || got["arm64"] != "libffi for darwin/arm64" {
+		t.Errorf("rocks.app/Contents/Frameworks/ holds %q, want libffi.8.dylib only, joined from the ffi module's two", frameworks)
 	}
 	if _, err := os.Stat(filepath.Join(app, "Contents", "Resources")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("rocks.app/Contents/Resources/ exists without an icon.png: %v", err)
 	}
-	if !slices.Equal(tp.signed, []string{app}) {
-		t.Errorf("signed %q, want the app, %s", tp.signed, app)
+	if want := []string{filepath.Join(app, "Contents", "Frameworks", macLibffiName), app}; !slices.Equal(tp.signed, want) {
+		t.Errorf("signed %q, want %q", tp.signed, want)
+	}
+	if parts, _ := filepath.Glob(filepath.Join(tp.c.path("build", "rocks", "dist", "rocks"), "rocks-*")); len(parts) > 0 {
+		t.Errorf("the builds for each processor were left behind: %q", parts)
 	}
 }
 
@@ -471,7 +491,7 @@ func TestDistMacOSApp(t *testing.T) {
 	for _, line := range []string{
 		`[ok]   games/_rocks/game.json: the executable's details say "Rocks: in Space & more", version 1.2.3-beta`,
 		"[ok]   games/_rocks/icon.png (64 by 64 pixels): the game's icon, in 7 sizes from 16 to 1024 pixels\n",
-		"[ok]   built games/_rocks into build/_rocks/dist/_rocks/Rocks- in Space & more.app\n",
+		"[ok]   built games/_rocks into build/_rocks/dist/_rocks/Rocks- in Space & more.app, universal: one app for Macs with Apple silicon and with Intel processors\n",
 		"players unzip it and open Rocks- in Space & more.app,",
 	} {
 		if !strings.Contains(tp.stdout.String(), line) {

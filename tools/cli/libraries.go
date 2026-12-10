@@ -59,6 +59,9 @@ type library struct {
 	// file is the library itself.
 	archive string
 	file    string
+	// where says where a dist build puts it, when not next to the
+	// executable or inside it, as libffi is in a macOS app's Frameworks.
+	where string
 }
 
 // findLibraries returns the shared libraries that games built for platform,

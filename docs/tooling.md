@@ -272,14 +272,14 @@ Random numbers from `golib.RandomInt` and `golib.RandomFloat` start from the sam
 build/<game>/dist/                  emptied first
   <game>/                           the folder players get
     <game>.exe                      the game, with its assets inside (no .exe on Linux)
-    <title>.app/                    on macOS, instead: the app players open, with the executable inside (see below)
+    <title>.app/                    on macOS, instead: the app players open, universal, with the executable inside (see below)
     raylib.dll, libffi-8.dll        the libraries it loads when it starts (Windows; see below)
     THIRD-PARTY-LICENSES.txt        the licenses of the software and files in the game made by others
     locale/, ...                    what game.json's "besideExecutable" lists, copied from the game's folder (see below)
   <game>-<version>-<os>-<arch>.zip  the folder, zipped: the file to share
 ```
 
-`<version>` comes from the game's `game.json`, and is `0.0.0` without one; `<os>` is `windows`, `linux` or `macos`, and `<arch>` is `amd64` or `arm64`. For example, `rocks-1.2.0-windows-amd64.zip` holds the `rocks/` folder, so unzipping it gives players one folder with everything in it. A build with `--tags` carries them in the zip's name, after the version: `rocks-1.2.0-demo-windows-amd64.zip` (see [Build tags](#build-tags)). What players get is named after the game's folder, unless `game.json`'s `fileName` gives another name: with `"fileName": "RocksInSpace"`, the folder is `RocksInSpace/`, the executable `RocksInSpace.exe` (inside the app on macOS, whose identifier takes it too), the zip `RocksInSpace-1.2.0-windows-amd64.zip`, a web build's zip `RocksInSpace-1.2.0-web.zip`, and the game saves in `GoLib games/RocksInSpace`, while `build/<game>/` and debug builds keep the folder's name. A game whose folder name isn't the one players should see ships under a name of its own so. Choose it before the game goes out: a new name is a new save folder, and players' saved games stay behind in the old one. `dist` builds for the machine it runs on; there is no cross-compiling yet.
+`<version>` comes from the game's `game.json`, and is `0.0.0` without one; `<os>` is `windows`, `linux` or `macos`, and `<arch>` is `amd64` or `arm64`, or `universal` on macOS, whose app runs on both. For example, `rocks-1.2.0-windows-amd64.zip` holds the `rocks/` folder, so unzipping it gives players one folder with everything in it. A build with `--tags` carries them in the zip's name, after the version: `rocks-1.2.0-demo-windows-amd64.zip` (see [Build tags](#build-tags)). What players get is named after the game's folder, unless `game.json`'s `fileName` gives another name: with `"fileName": "RocksInSpace"`, the folder is `RocksInSpace/`, the executable `RocksInSpace.exe` (inside the app on macOS, whose identifier takes it too), the zip `RocksInSpace-1.2.0-windows-amd64.zip`, a web build's zip `RocksInSpace-1.2.0-web.zip`, and the game saves in `GoLib games/RocksInSpace`, while `build/<game>/` and debug builds keep the folder's name. A game whose folder name isn't the one players should see ships under a name of its own so. Choose it before the game goes out: a new name is a new save folder, and players' saved games stay behind in the old one. `dist` builds for the machine it runs on, except on macOS, where it builds for both kinds of Mac (see [Universal apps](#universal-apps)); there is no cross-compiling to another system yet.
 
 | | Debug build: `build`, `run`, `shot`, `test`, F5 | Dist build: `dist`, `run --dist` |
 | --- | --- | --- |
@@ -297,7 +297,7 @@ It runs `go build -trimpath` with these build tags and linker flags:
 | --- | --- | --- | --- |
 | Windows | `raylib.dll`, and `libffi-8.dll` on amd64 | `golib_dist,raylib_no_embed,ffi_no_embed` | `-s -w -X golib.saveName=<game> -H=windowsgui -X golib.gameVersion=<version>` |
 | Linux | `libraylib.so.6.0.0`. Players' systems provide `libffi.so.8`, `libX11.so.6` and `libGL.so.1` | `golib_dist,raylib_no_embed,ffi_no_embed` | `-s -w -X golib.saveName=<game> -r $ORIGIN -X golib.gameVersion=<version>` |
-| macOS | Nothing: the executable carries both libraries, inside the app | `golib_dist` | `-s -w -X golib.saveName=<game> -X golib.gameVersion=<version>` |
+| macOS | Nothing: the executable carries raylib, and the app carries `libffi.8.dylib` in `Contents/Frameworks/`. Built twice, with `GOARCH=amd64` and `GOARCH=arm64`, and joined (see [Universal apps](#universal-apps)) | `golib_dist,ffi_no_embed` | `-s -w -X golib.saveName=<game> -X golib.gameVersion=<version> -X github.com/jupiterrider/ffi.filename=@executable_path/../Frameworks/libffi.8.dylib` |
 
 `-X golib.saveName=<game>` names the folder `golib.SaveData` saves in after the game's folder, so it stays the same when a player renames the executable.
 
@@ -328,7 +328,7 @@ The libraries are the ones debug builds use: raylib from the archive for this pl
 
 - Windows looks for a library in the executable's folder first.
 - Linux's dynamic linker looks there because `-r $ORIGIN` writes that folder into the executable's `DT_RUNPATH`. Not tried on Linux yet.
-- macOS looks for a library that is given by its bare name, as raylib-go gives raylib's, only in `DYLD_LIBRARY_PATH`, the working directory and system folders, never in the executable's folder. So macOS dist builds still carry both libraries, and write them to `~/Library/Caches/github.com/` when the game first starts.
+- macOS looks for a library that is given by its bare name, as raylib-go gives raylib's, only in `DYLD_LIBRARY_PATH`, the working directory and system folders, never in the executable's folder. So macOS dist builds still carry raylib, and write it to `~/Library/Caches/github.com/` when the game first starts; raylib-go's copy for macOS is universal, so the copy there suits either processor. libffi is different: the ffi module would write the copy for the processor the game runs on to the same place, by the same name, and keep the first copy any game put there, so on a Mac with Apple silicon that once ran an Intel build, through Rosetta, a game running for Apple silicon would find the Intel copy and stop. So dist builds leave ffi's copy out, `ffi_no_embed`, and give ffi the path of the app's own, `@executable_path/../Frameworks/libffi.8.dylib`, through the package variable it reads its library's name from, `-X github.com/jupiterrider/ffi.filename`. A newer ffi that renamed the variable would make the game look for `libffi.8.dylib` by its bare name and stop, so `dist` checks that the executable holds the path and fails with a `[fail]` line otherwise.
 
 Players have to keep the folder together, which unzipping it does. Windows also looks for libraries in the folders on `PATH`, so a `libffi-8.dll` from another program, such as MSYS2's, can hide a missing one on your machine: try the game from the unzipped folder.
 
@@ -397,13 +397,25 @@ On macOS, `macapp.go` makes the app around the executable that `go build` wrote:
 ```text
 <title>.app/Contents/
   Info.plist           the details: the title, the version (major.minor.patch, without its label, which macOS doesn't take), the copyright, the identifier golib.games.<game>, and the category Games, which macOS's Game Mode looks for
-  MacOS/<game>         the executable
+  MacOS/<game>         the executable, universal
+  Frameworks/          libffi.8.dylib, and golibnative.dylib, libsteam_api.dylib and golibllm.dylib for the games that use them, each universal
   Resources/icon.icns  the icon: PNG images of 16 to 1024 pixels, resized as for Windows, in the types Apple's iconutil writes
 ```
 
 The app is named after `title`, with `/` and `:`, which macOS keeps out of file names, replaced by `-`. golib then signs it ad hoc, with macOS's own `codesign --sign -`: no Apple developer account is involved, so macOS stops a downloaded app the first time, and the player opens it from System Settings, Privacy & Security, Open Anyway. Without that signature, macOS would call the app damaged, with no way to open it, because the linker signs the executable alone on Apple silicon and the app's other files wouldn't match. When `codesign` fails, `dist` makes the app anyway and says so in a `[warn]` line. `golib run --dist` starts the executable inside the app, which macOS then treats as the app. In debug builds, `golib.Run` reads `icon.png` from the game's folder and hands it to the Dock (`SetAppIcon` in `framework/internal/device/raylib_darwin.go`), since raylib's `SetWindowIcon` does nothing on macOS.
 
 Dist builds on Linux and macOS don't use the two files yet.
+
+#### Universal apps
+
+A macOS dist build runs on Macs with Apple silicon and with Intel processors, without Rosetta, from one app, made on either kind of Mac. `dist` builds the game twice, with `GOOS=darwin` and `GOARCH=amd64`, then `arm64`, which Go does on either Mac since GoLib's builds need no C compiler, and joins the two executables into one universal Mach-O file, `universal` in `tools/cli/universal.go`: a header naming each processor's copy, then each copy at a multiple of its processor's page size, Intel's first, as Apple's `lipo` writes it, which comes with Xcode, so GoLib does it in Go instead. macOS runs the copy that fits the Mac. The libraries in the app's Frameworks folder are joined the same way:
+
+- libffi, from the ffi module's `assets/libffi/darwin_amd64/` and `darwin_arm64/`.
+- golibnative, for rigid bodies: this Mac's from `.tools/native/`, and the other processor's from `.tools/native/darwin-<arch>/`, which `dist` downloads from the release the first time, with its checksum, or which you build there by hand. Without either, `dist` fails rather than make an app that half the Macs can't open.
+- golibllm, for language models: this Mac's from `.tools/llm/`, and the other's unpacked from its release into `.tools/llm-darwin-<arch>/`, beside `.tools/llm/` rather than inside it, since `setup` empties `.tools/llm/` to unpack its own. A library that only one release has goes in as it is.
+- The Steamworks API, for `--tags steam`: Valve's `libsteam_api.dylib` is universal already and goes in as it is; one that isn't gets a `[warn]` line.
+
+`codesign` then signs each library and the app, each copy inside them separately. On Apple silicon the linker signs its copy ad hoc on its own as well. Tried on an Intel Mac only so far: the Intel copy ran, and `codesign --verify --deep --strict` accepted the app and both copies' signatures.
 
 ## Build tags
 

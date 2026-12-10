@@ -67,13 +67,16 @@ func (c *cli) distGame(game string) string {
 	shown := c.gameModule(game) // how messages name the game's folder
 	// Windows and Linux games load raylib and libffi from the executable's
 	// folder, as debug builds do. macOS looks for them in system folders and
-	// the working directory only, so there the executable carries them and
-	// copies them into the player's cache folder, as raylib-go and ffi do by
-	// default.
+	// the working directory only, so there the executable carries raylib,
+	// universal, and copies it into the player's cache folder, as raylib-go
+	// does by default, and loads libffi from the app's Frameworks folder
+	// (see macLibffiPath).
 	beside := c.goos != "darwin"
 	tags := "golib_dist"
 	if beside {
 		tags += "," + debugTags
+	} else {
+		tags += ",ffi_no_embed"
 	}
 	tags = c.withTags(tags)
 
@@ -109,24 +112,40 @@ func (c *cli) distGame(game string) string {
 		return ""
 	}
 
+	modules := thirdPartyModules(packages)
 	info, ok := c.buildExecutable(game, name, tags, filepath.Join(folder, exe))
 	if !ok {
 		return ""
 	}
 	built, exePath := exe, filepath.Join(folder, exe)
 	if c.goos == "darwin" {
-		if built = c.makeApp(game, folder, exe, info); built == "" {
+		if built = c.makeApp(game, folder, exe, info, modules); built == "" {
 			return ""
 		}
 		exePath = filepath.Join(folder, built, "Contents", "MacOS", exe)
+		// -X sets nothing, silently, when a newer ffi renames the variable,
+		// and the game would look for libffi by its bare name and stop.
+		if slices.ContainsFunc(modules, func(m goModule) bool { return m.Path == ffiModule }) {
+			data, err := os.ReadFile(exePath)
+			if err != nil || !bytes.Contains(data, []byte(macLibffiPath)) {
+				c.check("fail", fmt.Sprintf("%s %s didn't take the path of the app's libffi, so the game would stop as it starts: GoLib sets its package variable filename with -X, which this version may have renamed (see docs/tooling.md#dist-builds)", ffiModule, ffiVersion(modules)))
+				return ""
+			}
+		}
+		c.check("ok", fmt.Sprintf("built %s into %s%s, universal: one app for Macs with Apple silicon and with Intel processors", shown, shownFolder, built))
+	} else {
+		c.check("ok", fmt.Sprintf("built %s into %s%s", shown, shownFolder, built))
 	}
-	c.check("ok", fmt.Sprintf("built %s into %s%s", shown, shownFolder, built))
 
-	modules := thirdPartyModules(packages)
 	libraries, err := findLibraries(c.goos+"/"+c.goarch, modules)
 	if err != nil {
 		c.check("fail", "cannot find the libraries the game loads: "+err.Error())
 		return ""
+	}
+	for i, l := range libraries {
+		if c.goos == "darwin" && l.from.Path == ffiModule {
+			libraries[i].where = built + "/Contents/Frameworks/" + macLibffiName
+		}
 	}
 	var names []string
 	for _, l := range libraries {
@@ -232,11 +251,11 @@ func (c *cli) distGame(game string) string {
 		return ""
 	}
 
-	osName := c.goos
+	osName, arch := c.goos, c.goarch
 	if osName == "darwin" {
-		osName = "macos"
+		osName, arch = "macos", "universal"
 	}
-	zipName := fmt.Sprintf("%s-%s%s-%s-%s.zip", name, info.Version, c.tagsInName(), osName, c.goarch)
+	zipName := fmt.Sprintf("%s-%s%s-%s-%s.zip", name, info.Version, c.tagsInName(), osName, arch)
 	size, err := zipFolder(folder, filepath.Join(distDir, zipName))
 	if err != nil {
 		c.check("fail", "cannot zip "+shownFolder+": "+err.Error())
@@ -250,11 +269,17 @@ func (c *cli) distGame(game string) string {
 	case "linux":
 		c.check("info", fmt.Sprintf("players unzip it and start %s, which needs the files next to it, and libX11.so.6, libGL.so.1 and libffi.so.8 from their system. What the game saves with golib.SaveData, and crash.txt if it crashes, goes in ~/.config/GoLib games/%s", exe, name))
 	default:
-		native := ""
-		if usesNative {
-			native = ", and golibnative.dylib, which it loads from Contents/Frameworks/"
+		var raylib []string
+		for _, l := range libraries {
+			if l.from.Path != ffiModule {
+				raylib = append(raylib, l.name)
+			}
 		}
-		c.check("info", fmt.Sprintf("players unzip it and open %s, which carries %s inside, and copies them into the player's ~/Library/Caches folder when it first starts%s. What the game saves with golib.SaveData, and crash.txt if it crashes, goes in ~/Library/Application Support/GoLib games/%s. No Apple developer account signs the app, so the first time macOS stops it: players open it from System Settings, Privacy & Security, Open Anyway", built, joinWords(names), native, name))
+		frameworks := []string{macLibffiName}
+		if usesNative {
+			frameworks = append(frameworks, c.nativeName())
+		}
+		c.check("info", fmt.Sprintf("players unzip it and open %s, on a Mac with Apple silicon or an Intel processor, which runs its own copy of the game, without Rosetta. The app carries %s inside, and copies it into the player's ~/Library/Caches folder when it first starts, and loads %s from Contents/Frameworks/. What the game saves with golib.SaveData, and crash.txt if it crashes, goes in ~/Library/Application Support/GoLib games/%s. No Apple developer account signs the app, so the first time macOS stops it: players open it from System Settings, Privacy & Security, Open Anyway", built, joinWords(raylib), joinWords(frameworks), name))
 	}
 	return exePath
 }
@@ -427,9 +452,35 @@ func (c *cli) buildExecutable(game, name, tags, output string) (gameInfo, bool) 
 
 	// -tags replaces raylib_no_embed and ffi_no_embed from GOFLAGS, so dist
 	// builds embed both libraries unless tags names them again.
-	err := c.goRun(dir, "build", "-trimpath", "-tags="+tags, "-ldflags="+ldflags, "-o", output, ".")
-	if err != nil {
-		c.check("fail", "dist build failed for "+c.gameModule(game)+" (see the Go errors above)")
+	build := func(output string, env []string) bool {
+		_, err := c.runGo(goCall{dir: dir, args: []string{"build", "-trimpath", "-tags=" + tags, "-ldflags=" + ldflags, "-o", output, "."}, env: env})
+		if err != nil {
+			c.check("fail", "dist build failed for "+c.gameModule(game)+" (see the Go errors above)")
+		}
+		return err == nil
+	}
+	if c.goos != "darwin" {
+		return info, build(output, nil)
+	}
+
+	// On macOS, a build for each processor, joined into one universal
+	// executable. libffi is loaded from the app (see macLibffiPath).
+	ldflags += " -X " + ffiModule + ".filename=" + macLibffiPath
+	var parts []string
+	defer func() {
+		for _, part := range parts {
+			os.Remove(part)
+		}
+	}()
+	for _, arch := range macArchs {
+		part := output + "-" + arch
+		parts = append(parts, part)
+		if !build(part, []string{"GOOS=darwin", "GOARCH=" + arch}) {
+			return info, false
+		}
+	}
+	if err := writeUniversal(output, parts...); err != nil {
+		c.check("fail", fmt.Sprintf("cannot make the universal executable of %s: %v", c.gameModule(game), err))
 		return info, false
 	}
 	return info, true
@@ -475,7 +526,10 @@ func (c *cli) gameNotices(game, exe string, modules []goModule, libraries []libr
 	}
 	for _, l := range libraries {
 		where := l.name + ", next to " + exe
-		if !beside {
+		switch {
+		case l.where != "":
+			where = l.where
+		case !beside:
 			where = "Built into " + exe
 		}
 		n := notice{
@@ -761,6 +815,16 @@ func zipTree(dir, path, top string) (int64, error) {
 		return 0, err
 	}
 	return size, nil
+}
+
+// ffiVersion returns the version of the ffi module in modules.
+func ffiVersion(modules []goModule) string {
+	for _, m := range modules {
+		if m.Path == ffiModule {
+			return m.Version
+		}
+	}
+	return ""
 }
 
 // joinWords joins words as a list in a sentence: "a", "a and b", "a, b and c".

@@ -149,10 +149,13 @@ func appInfo(info gameInfo, exe string, withIcon bool) []byte {
 }
 
 // makeApp turns the executable folder/exe into the app players open,
-// folder/<title>.app, with game.json's details and icon.png as its icon, and
-// GoLib's native library when the game uses rigid bodies, and the
-// Steamworks API with the build tag steam, and signs it. It returns the app's name, or "" after reporting a failure.
-func (c *cli) makeApp(game, folder, exe string, info gameInfo) string {
+// folder/<title>.app, with game.json's details and icon.png as its icon,
+// libffi from the ffi module in modules, GoLib's native library when the
+// game uses rigid bodies, the Steamworks API with the build tag steam, and
+// GoLib's library for language models when the game loads one, each
+// universal, as the executable is, and signs it. It returns the app's name,
+// or "" after reporting a failure.
+func (c *cli) makeApp(game, folder, exe string, info gameInfo, modules []goModule) string {
 	name := appName(info.Title, game)
 	shown := "build/" + game + "/dist/" + filepath.Base(folder) + "/" + name
 	fail := func(err error) string {
@@ -181,35 +184,58 @@ func (c *cli) makeApp(game, folder, exe string, info gameInfo) string {
 	if err := os.WriteFile(filepath.Join(contents, "Info.plist"), appInfo(info, exe, withIcon), 0o644); err != nil {
 		return fail(err)
 	}
-	// A game with rigid bodies loads golibnative from the app's Frameworks
-	// folder. codesign signs the app only when what is inside it is signed,
-	// so the library is signed first.
+	// The game loads libffi from the app's Frameworks folder. codesign signs
+	// the app only when what is inside it is signed, so each library is
+	// signed first.
 	frameworks := filepath.Join(contents, "Frameworks")
-	if copied, err := c.copyNative(game, filepath.Join(contents, "MacOS", exe), frameworks); err != nil {
-		return fail(err)
-	} else if copied {
-		if err := c.signApp(filepath.Join(frameworks, c.nativeName())); err != nil {
-			c.check("warn", fmt.Sprintf("could not sign %s, so macOS may call the app damaged once players download it: %v", c.nativeName(), err))
+	sign := func(path string) {
+		if err := c.signApp(path); err != nil {
+			c.check("warn", fmt.Sprintf("could not sign %s, so macOS may call the app damaged once players download it: %v", filepath.Base(path), err))
 		}
 	}
+	libffi, err := macLibffiFiles(modules)
+	if err != nil {
+		return fail(err)
+	}
+	if libffi != nil {
+		if err := writeUniversal(filepath.Join(frameworks, macLibffiName), libffi...); err != nil {
+			return fail(err)
+		}
+		sign(filepath.Join(frameworks, macLibffiName))
+	}
+	// A game with rigid bodies loads golibnative from Frameworks too.
+	executable := filepath.Join(contents, "MacOS", exe)
+	if uses, err := usesRigidBodies(executable); err != nil {
+		return fail(err)
+	} else if uses {
+		var files []string
+		for _, arch := range macArchs {
+			file, err := c.macNativeFile(game, arch)
+			if err != nil {
+				return fail(err)
+			}
+			files = append(files, file)
+		}
+		if err := writeUniversal(filepath.Join(frameworks, c.nativeName()), files...); err != nil {
+			return fail(err)
+		}
+		sign(filepath.Join(frameworks, c.nativeName()))
+	}
 	// A game built with the build tag steam loads the Steamworks API from
-	// Frameworks too.
+	// Frameworks too: Valve's is universal already.
 	if copied, err := c.copySteam(frameworks); err != nil {
 		return fail(err)
 	} else if copied {
-		if err := c.signApp(filepath.Join(frameworks, c.steamFileName())); err != nil {
-			c.check("warn", fmt.Sprintf("could not sign %s, so macOS may call the app damaged once players download it: %v", c.steamFileName(), err))
-		}
+		c.checkUniversal(filepath.Join(frameworks, c.steamFileName()), "the Steamworks API, "+c.steamFileName()+",")
+		sign(filepath.Join(frameworks, c.steamFileName()))
 	}
 	// A game with a language model loads golibllm from Frameworks too, and
 	// its models from Resources/models.
-	if copied, err := c.copyLLM(game, filepath.Join(contents, "MacOS", exe), frameworks); err != nil {
+	if copied, err := c.copyUniversalLLM(game, executable, frameworks); err != nil {
 		return fail(err)
 	} else if copied != nil {
 		for _, f := range copied {
-			if err := c.signApp(f); err != nil {
-				c.check("warn", fmt.Sprintf("could not sign %s, so macOS may call the app damaged once players download it: %v", filepath.Base(f), err))
-			}
+			sign(f)
 		}
 		if !c.syncModels(game, info) {
 			return fail(errors.New("a language model is missing"))
