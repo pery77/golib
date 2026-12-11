@@ -57,6 +57,11 @@ func loadNative() error {
 		places = append(places, filepath.Join(dir, nativeName()), filepath.Join(dir, "..", "Frameworks", nativeName()))
 	}
 	places = append(places, nativeName()) // the library search path
+	if p := os.Getenv("GOLIB_NATIVE_LIBRARY"); p != "" {
+		// A library built by hand, to try one without putting it in the
+		// place of the release's: see native/README.md.
+		places = []string{p}
+	}
 	var handle uintptr
 	var tried error
 	for _, p := range places {

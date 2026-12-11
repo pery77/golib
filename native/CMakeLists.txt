@@ -35,7 +35,11 @@ set(USE_TZCNT OFF CACHE BOOL "" FORCE)
 set(USE_F16C OFF CACHE BOOL "" FORCE)
 set(USE_FMADD OFF CACHE BOOL "" FORCE)
 set(DOUBLE_PRECISION OFF CACHE BOOL "" FORCE)
-set(CROSS_PLATFORM_DETERMINISTIC OFF CACHE BOOL "" FORCE)
+# -DGOLIB_DETERMINISTIC=ON builds Jolt so that the same calls give the same
+# bits on every processor and compiler, for a game played online by sending
+# only its players' input. Off in the releases, until its cost is measured.
+option(GOLIB_DETERMINISTIC "Jolt's cross-platform determinism" OFF)
+set(CROSS_PLATFORM_DETERMINISTIC ${GOLIB_DETERMINISTIC} CACHE BOOL "" FORCE)
 set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
 set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
 set(TARGET_UNIT_TESTS OFF CACHE BOOL "" FORCE)
@@ -57,6 +61,16 @@ set_target_properties(golibnative PROPERTIES
 	VISIBILITY_INLINES_HIDDEN ON
 	PREFIX ""
 	OUTPUT_NAME "golibnative")
+if(GOLIB_DETERMINISTIC)
+	# Jolt sets these for its own files only, and golib_physics.cpp has
+	# Jolt's arithmetic in it, from its headers: no multiply and add joined
+	# into one instruction, which ARM has and rounds differently.
+	if(MSVC)
+		target_compile_options(golibnative PRIVATE /fp:precise)
+	else()
+		target_compile_options(golibnative PRIVATE -ffp-contract=off)
+	endif()
+endif()
 if(APPLE)
 	set_target_properties(golibnative PROPERTIES SUFFIX ".dylib")
 elseif(UNIX)

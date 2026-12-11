@@ -38,6 +38,25 @@ then copy `build/native/Release/golibnative.dll` into `.tools/native/`.
 
 For Android phones, the workflow cross-compiles the same CMake project with the NDK's toolchain file (`-DCMAKE_TOOLCHAIN_FILE=<ndk>/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=24 -DANDROID_STL=c++_static`). Put a library built by hand at `.tools/native/android-arm64/golibnative.so`, where `golib android` and `golib dist --android` take it from when `nativeChecksums` has no `android/arm64` (otherwise they download the release's over it), and carry it in the APK as `lib/arm64-v8a/libgolibnative.so`, the name Android installs. Link the C++ runtime inside it and align it to 16 KB pages (`-Wl,-z,max-page-size=16384`), which Google Play asks for.
 
+## Trying the same simulation on every machine
+
+A game played online by sending only its players' input needs every machine to simulate the same thing, bit for bit. Jolt can be built for that, at some cost in speed, and the releases aren't yet: `-DGOLIB_DETERMINISTIC=ON` turns on Jolt's `CROSS_PLATFORM_DETERMINISTIC` and gives `golib_physics.cpp` the same floating-point options.
+
+```bash
+cmake -S native -B build/native-det -DCMAKE_BUILD_TYPE=Release -DGOLIB_DETERMINISTIC=ON
+cmake --build build/native-det --config Release --parallel
+```
+
+The workflow builds every platform's that way when it is run by hand with `deterministic` ticked, and keeps the files as the run's artifacts, with no release. `GOLIB_NATIVE_LIBRARY`, the full path of a library, makes a game or a test load that one instead of the one beside it, so a library built by hand is tried without taking the release's place in `.tools/native/`.
+
+Two tests, which run only with `GOLIB_DETERMINISM=1`, log a hash of every body's state every 300 steps, to compare between machines: `TestDeterminismOfJolt` (in `framework/internal/device`) drives Jolt alone from numbers that are the same bits everywhere, and `TestDeterminismOfPhysicsWorld` (in `framework`) goes through `PhysicsWorld`, `RigidBody` and `CharacterController`, whose arithmetic in Go is around Jolt's. Each logs the library it loaded.
+
+```bash
+GOLIB_DETERMINISM=1 GOLIB_NATIVE_LIBRARY=/full/path/golibnative.dylib ./golib test --run TestDeterminism
+```
+
+On 2026-12-11, on an Intel Mac, both repeated their hashes from run to run, and the first gave the same hashes with and without the option, at the same speed (0.8 ms a step with 2,000 bodies): on x86-64 with Clang the option changes nothing that scene shows. Windows and Apple silicon are untried.
+
 ## Making a release
 
 1. Change `nativeRelease` in `tools/cli/native.go` to the next `native-<n>`.
