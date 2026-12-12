@@ -1111,6 +1111,8 @@ A `PhysicsWorld` is what is solid in a 3D world, as triangles: a level from Blen
 
 Rigid bodies are simulated by [Jolt Physics](https://github.com/jrouwe/JoltPhysics), the engine of Horizon Forbidden West and of Godot: in GoLib's native library on the desktop and as JoltPhysics.js in a browser, which `golib setup` downloads and the game's builds carry, only when it uses them (see [native/README.md](../native/README.md)). They meet what else is in the `PhysicsWorld`: they land on the level, rays hit them, characters stand on them and push them.
 
+**The same on every machine, if the game does its part.** On the desktop the library is built so that the same calls, in the same order, give the same result bit for bit on another processor and system, which a game played online by sending only its players' input needs. The game's part: add, remove and push bodies in the same order everywhere, from the same numbers, never in the order a Go `map` gives, and never from the clock or a goroutine. On 2026-12-11 a scene of 2,000 bodies, and one with characters and a lift through `PhysicsWorld`, matched between Windows and an Intel Mac; Apple silicon is untried, and a browser's JoltPhysics.js isn't built that way.
+
 | Name | What it does |
 | --- | --- |
 | `PhysicsWorld.AddRigidBody` | `AddRigidBody(shape BodyShape, transform Transform, options RigidBodyOptions) *RigidBody`: a body of `shape`, placed by `transform`, whose `Scale` stretches the shape, as it stretches a mesh. Add the level first. |

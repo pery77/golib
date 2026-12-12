@@ -62,7 +62,7 @@ On 2026-12-11 both tests gave the same hashes, every 300 steps to the end, on Wi
 ## Making a release
 
 1. Change `nativeRelease` in `tools/cli/native.go` to the next `native-<n>`.
-2. Push a tag of that name to the repository named by `nativeRepository`: `git tag native-4 && git push <remote> native-4`. The workflow builds Windows (x86-64), Linux (x86-64 and ARM64), macOS (Intel and Apple silicon) and Android (ARM64), and publishes a release with the six files and `SHA256SUMS`; native-2, made before the Android job, has five; native-3 has all six.
+2. Push a tag of that name to the repository named by `nativeRepository`: `git tag native-4 && git push <remote> native-4`. The workflow builds Windows (x86-64), Linux (x86-64 and ARM64), macOS (Intel and Apple silicon) and Android (ARM64), and publishes a release with the six files and `SHA256SUMS`; native-2, made before the Android job, has five; native-3 and native-4 have all six, and native-4 is the first built with `GOLIB_DETERMINISTIC`. Apple silicon's library is cross-compiled on the Intel runner.
 3. Copy the checksums from `SHA256SUMS` into `nativeChecksums` in `tools/cli/native.go`, one per platform, such as `"windows/amd64": "…"`, and `"android/arm64"` for the Android file, which `golib android` downloads into `.tools/native/android-arm64/` for a game with rigid bodies, and commit that.
 4. Run `golib setup` on each platform you can, then `golib test`: the framework's rigid body tests skip without the library and run with it.
 

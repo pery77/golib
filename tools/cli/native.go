@@ -34,7 +34,7 @@ const physicsMarker = "golib-uses-rigid-bodies:jolt-physics"
 // with the system's extension.
 const (
 	nativeRepository = "supercanocoder/golib"
-	nativeRelease    = "native-3"
+	nativeRelease    = "native-4"
 )
 
 // nativeChecksums holds the SHA-256 of golibnative in nativeRelease for each
@@ -42,12 +42,12 @@ const (
 // platform without one has no release yet: setup leaves a copy built by hand
 // with native/build.sh in place, and says so.
 var nativeChecksums = map[string]string{
-	"android/arm64": "a3526a6a5dff0ac2065a1b91560092bc84ca4094df28c876f9a18dfbc794f3e9",
-	"darwin/amd64":  "4a27e0b36fec002f7b20b3f2a7794eb9ccba3fc2d5ebf91fa446caaa50121d3e",
-	"darwin/arm64":  "f75fe0159f8789f588031410f3d1dd51e5a08aef57be50166f3ebd847d961e29",
-	"linux/amd64":   "489ef66fd04378a11271fa1c01f55df0042f70971c0b2a33146b19baa09ea8c1",
-	"linux/arm64":   "e385b16549eb6fcfc8a39f2e9e3aebb36e39041174ce17225981c7ce645a7845",
-	"windows/amd64": "f15ffc8dc82f6349df8fe1e3a9287473acd6aed917439ae4728639af686e33e6",
+	"android/arm64": "0a3dcd03896c53a5b417e73018d3a71d7810f6e99a060ccbd66bb8f971991e94",
+	"darwin/amd64":  "f320d33c5da5cc97fb044bab99f50a2dd1198f2c666271a37877b0f8c257c535",
+	"darwin/arm64":  "9b6cdf6c29dd6d050e136dc55f57e27f17e80d388c73d2a30732f17f3d04170f",
+	"linux/amd64":   "a6d3e5978ff41ba19eb63badd6018d09f1719b3609071e28ec90e8961a3fca86",
+	"linux/arm64":   "da3041d0ee91d99c1e2efefcfab63ee31339d6b611a49ef8672d8704bc955e52",
+	"windows/amd64": "419d1b85e6f2efa1efd766036617cec8acda7784f4ec83ae21f1e7397c539abf",
 }
 
 // joltJSVersion is the version of JoltPhysics.js, the npm package
