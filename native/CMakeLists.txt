@@ -35,10 +35,11 @@ set(USE_TZCNT OFF CACHE BOOL "" FORCE)
 set(USE_F16C OFF CACHE BOOL "" FORCE)
 set(USE_FMADD OFF CACHE BOOL "" FORCE)
 set(DOUBLE_PRECISION OFF CACHE BOOL "" FORCE)
-# -DGOLIB_DETERMINISTIC=ON builds Jolt so that the same calls give the same
-# bits on every processor and compiler, for a game played online by sending
-# only its players' input. Off in the releases, until its cost is measured.
-option(GOLIB_DETERMINISTIC "Jolt's cross-platform determinism" OFF)
+# Jolt built so that the same calls give the same bits on every processor
+# and compiler, for a game played online by sending only its players'
+# input: every machine then simulates the same thing. It costs some speed;
+# -DGOLIB_DETERMINISTIC=OFF builds without it, to measure how much.
+option(GOLIB_DETERMINISTIC "Jolt's cross-platform determinism" ON)
 set(CROSS_PLATFORM_DETERMINISTIC ${GOLIB_DETERMINISTIC} CACHE BOOL "" FORCE)
 set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
 set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)

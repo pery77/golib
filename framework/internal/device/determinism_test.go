@@ -68,6 +68,9 @@ func TestDeterminismOfJolt(t *testing.T) {
 	if os.Getenv("GOLIB_DETERMINISM") == "" {
 		t.Skip("set GOLIB_DETERMINISM=1 to run it")
 	}
+	if path := os.Getenv("GOLIB_NATIVE_LIBRARY"); runtime.GOOS == "darwin" && filepath.Base(path) == nativeName() {
+		t.Fatalf("GOLIB_NATIVE_LIBRARY is a file named %s, and macOS would load the release's from the library search path in its place: give it another name", nativeName())
+	}
 	t.Logf("determinism A: %s/%s, %d processors, library %s", runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), nativeLibraryForLog())
 	p, err := NewPhysics(65536)
 	if err != nil {

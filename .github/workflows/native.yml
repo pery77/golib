@@ -9,11 +9,6 @@ on:
   push:
     tags: ["native-*"]
   workflow_dispatch:
-    inputs:
-      deterministic:
-        description: "Build with Jolt's cross-platform determinism (-DGOLIB_DETERMINISTIC=ON), to try it: see native/README.md"
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -40,10 +35,14 @@ jobs:
             platform: darwin-amd64
             file: golibnative.dylib
             ext: .dylib
-          - runner: macos-15
+          # Apple silicon's, built on the Intel runner: GitHub's macOS ARM
+          # runners are often all taken, and a job nobody runs stops the
+          # release.
+          - runner: macos-15-intel
             platform: darwin-arm64
             file: golibnative.dylib
             ext: .dylib
+            cmake: -DCMAKE_OSX_ARCHITECTURES=arm64
           # Phones, cross-compiled with the NDK the runner has: the C++
           # runtime inside, and 16 KB pages, which Google Play asks for; no
           # Vulkan compute, whose headers the NDK has but GoLib never uses.
@@ -58,7 +57,7 @@ jobs:
       - name: Build
         shell: bash
         run: |
-          cmake -S native -B build/native -DCMAKE_BUILD_TYPE=Release -DGOLIB_DETERMINISTIC=${{ inputs.deterministic && 'ON' || 'OFF' }} ${{ matrix.cmake }}
+          cmake -S native -B build/native -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake }}
           cmake --build build/native --config Release --parallel
           mkdir -p out
           cp "build/native/${{ matrix.file }}" "out/golibnative-${{ matrix.platform }}${{ matrix.ext }}"
