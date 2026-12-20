@@ -7,7 +7,7 @@ import (
 )
 
 // The sun's shadows are cascaded shadow maps: the view from the camera to
-// ShadowDistance is cut into three slices, nearest the smallest, and each is
+// ShadowDistance is cut into three slices, or as few as ShadowSlices asks, nearest the smallest, and each is
 // drawn from the sun into its own third of one depth picture, so shadows
 // near the camera get the most texels. Each slice is fitted with a sphere,
 // whose size doesn't change as the camera turns, and moved by whole texels
@@ -28,14 +28,17 @@ const (
 
 // cascades are the sun's views for one pass.
 type cascades struct {
+	count           int // how many slices are drawn: those past it are the last one again
 	viewProjections [shadowCascades]matrix
 	splits          [4]float32 // the view depth where each slice ends
 	texels          [4]float32 // the size of a texel in each, in meters
 }
 
 // cascadesFor fits the sun's views around what camera sees up to distance
-// meters, the sun shining along sun.
-func cascadesFor(camera *Camera3D, sun Vector3, distance float32) cascades {
+// meters, the sun shining along sun, in count slices. The shader picks a
+// slice by where it ends, so the ones past count end where the last does
+// and are never picked.
+func cascadesFor(camera *Camera3D, sun Vector3, distance float32, count int) cascades {
 	view, projection := camera.matrices()
 	toWorld := view.inverse()
 	near, far := camera.depthRange()
@@ -56,10 +59,10 @@ func cascadesFor(camera *Camera3D, sun Vector3, distance float32) cascades {
 		return out
 	}
 
-	var c cascades
+	c := cascades{count: count}
 	start := near
-	for k := range shadowCascades {
-		share := float64(k+1) / shadowCascades
+	for k := range count {
+		share := float64(k+1) / float64(count)
 		logSplit := float64(near) * math.Pow(float64(reach/near), share)
 		evenSplit := float64(near) + float64(reach-near)*share
 		end := float32(shadowSplitLog*logSplit + (1-shadowSplitLog)*evenSplit)
@@ -93,6 +96,9 @@ func cascadesFor(camera *Camera3D, sun Vector3, distance float32) cascades {
 		lightProjection := orthographicMatrix(2*radius, 1, 0.1, 2*radius+2*shadowReach)
 		c.viewProjections[k] = lightProjection.mul(lightView)
 		start = end
+	}
+	for k := count; k < shadowCascades; k++ {
+		c.splits[k], c.texels[k], c.viewProjections[k] = c.splits[count-1], c.texels[count-1], c.viewProjections[count-1]
 	}
 	return c
 }
@@ -370,7 +376,7 @@ func (r *state3D) drawShadows(c *cascades, groups []shadowGroup) {
 	programs := r.shadowPrograms(groups)
 	culling := true
 	device.SetCulling(true)
-	for k := range shadowCascades {
+	for k := range c.count {
 		device.BeginShadow(r.shadowMap, k*shadowResolution, 0, shadowResolution, shadowResolution, k == 0)
 		lightViewProjection := [16]float32(c.viewProjections[k])
 		for bending, s := range programs {

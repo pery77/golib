@@ -102,6 +102,13 @@ type Environment struct {
 	// needs every frame it can get, or wants the flat look.
 	ShadowDistance float32
 	NoShadows      bool
+	// ShadowSlices is how many slices the view to ShadowDistance is cut into
+	// for the sun's shadows, from 1 to 3, 0 counting as 3. Each is drawn
+	// again from the sun, so 1 draws the shadows a third as often as 3:
+	// enough for a scene seen whole, such as a board from above, with
+	// ShadowDistance just past it, while a view into the distance needs 3
+	// to keep shadows near the camera sharp.
+	ShadowSlices int
 
 	// Bloom is how strongly what is brighter than white glows: a glowing
 	// material, the sun off something shiny, a lamp close to a wall. 0
@@ -326,6 +333,7 @@ type environmentUniforms struct {
 	exposure          float32
 	shadows           bool
 	shadowDistance    float32
+	shadowSlices      int
 	hdri              *HDRI
 	hdriTurn          [4]float32 // the turn's cosine and sine, to turn a direction back onto the picture
 	bloom             float32    // 0 for none
@@ -450,6 +458,10 @@ func (e Environment) uniforms() environmentUniforms {
 	u.shadowDistance = 50
 	if e.ShadowDistance > 0 {
 		u.shadowDistance = e.ShadowDistance
+	}
+	u.shadowSlices = shadowCascades
+	if e.ShadowSlices > 0 {
+		u.shadowSlices = min(e.ShadowSlices, shadowCascades)
 	}
 	return u
 }

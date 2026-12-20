@@ -1914,7 +1914,7 @@ func (r *state3D) draw(pass *pass3D) {
 	}
 	var sunViews cascades
 	if shadows {
-		sunViews = cascadesFor(pass.camera, env.sunDirection, env.shadowDistance)
+		sunViews = cascadesFor(pass.camera, env.sunDirection, env.shadowDistance, env.shadowSlices)
 		r.drawShadows(&sunViews, built)
 	}
 	if lampShadowing {

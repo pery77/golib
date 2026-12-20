@@ -114,7 +114,7 @@ func TestLightingInAWindow(t *testing.T) {
 
 func TestCascadesCoverTheView(t *testing.T) {
 	camera := NewCamera3D(800, 600)
-	c := cascadesFor(camera, Vector3{X: 0.3, Y: -1}.Normalize(), 50)
+	c := cascadesFor(camera, Vector3{X: 0.3, Y: -1}.Normalize(), 50, shadowCascades)
 	for k := 1; k < shadowCascades; k++ {
 		if c.splits[k] <= c.splits[k-1] || c.texels[k] < c.texels[k-1] {
 			t.Errorf("slice %d ends at %v with texels of %v, after %v and %v: want each farther and coarser", k, c.splits[k], c.texels[k], c.splits[k-1], c.texels[k-1])
@@ -143,7 +143,7 @@ func TestShadowsHoldStillAsTheCameraMoves(t *testing.T) {
 		walked := Vector3{X: 0.137 * float32(step), Z: -0.071 * float32(step)}
 		camera.Orbit(walked.Add(Vector3{Y: 1.5}), 0.15*float32(step), -15+0.1*float32(step), 4)
 		camera.Snap()
-		c := cascadesFor(camera, sun, 90)
+		c := cascadesFor(camera, sun, 90, shadowCascades)
 		for k := range shadowCascades {
 			for i, p := range points {
 				q := c.viewProjections[k].transformPoint(p)
@@ -252,5 +252,21 @@ func TestLampShadowsInAWindow(t *testing.T) {
 	}
 	if err := takeError(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOneShadowSliceCoversTheDistance(t *testing.T) {
+	camera := NewCamera3D(800, 600)
+	c := cascadesFor(camera, Vector3{X: 0.3, Y: -1}.Normalize(), 30, 1)
+	if c.count != 1 {
+		t.Fatalf("one slice asked for, %d made", c.count)
+	}
+	for k := range shadowCascades {
+		if c.splits[k] < 29.9 || c.splits[k] > 30.1 {
+			t.Errorf("slice %d ends at %v, want every one at the shadow distance, 30, so the shader only picks the first", k, c.splits[k])
+		}
+	}
+	if u := (Environment{ShadowSlices: 7}).uniforms(); u.shadowSlices != shadowCascades {
+		t.Errorf("ShadowSlices 7 became %d slices, want %d", u.shadowSlices, shadowCascades)
 	}
 }
