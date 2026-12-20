@@ -462,6 +462,15 @@ func (m *Mesh) outlineEdges() []uint32 {
 	return lines
 }
 
+// Unload frees the mesh's copy on the graphics card, for a mesh a game
+// replaces as it plays, such as one built from a board that changes, which
+// would otherwise stay there until the game ends. Drawing it afterwards puts
+// it back. Call Unload in Update, not in Draw.
+func (m *Mesh) Unload() {
+	loadedMeshes.forget(map[*Mesh]bool{m: true})
+	m.unload()
+}
+
 // unload frees what the mesh holds on the graphics card, so that it goes
 // there again if a game runs again.
 func (m *Mesh) unload() {

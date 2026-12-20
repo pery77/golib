@@ -2,6 +2,7 @@ package golib
 
 import (
 	"math"
+	"slices"
 	"testing"
 
 	"golib/internal/device"
@@ -60,5 +61,22 @@ func TestMeshesAreClosedAndFaceOut(t *testing.T) {
 
 	if edges := len(NewBoxMesh().outlineEdges()) / 2; edges != 12 {
 		t.Errorf("a box's wireframe has %d edges, want its 12", edges)
+	}
+}
+
+func TestMeshUnloadForgetsIt(t *testing.T) {
+	mesh := NewBoxMesh()
+	kept := NewBoxMesh()
+	loadedMeshes.add(mesh)
+	loadedMeshes.add(kept)
+	defer loadedMeshes.forget(map[*Mesh]bool{kept: true})
+	mesh.Unload()
+	loadedMeshes.Lock()
+	defer loadedMeshes.Unlock()
+	if slices.Contains(loadedMeshes.meshes, mesh) {
+		t.Error("Unload left the mesh on the list of meshes to free")
+	}
+	if !slices.Contains(loadedMeshes.meshes, kept) {
+		t.Error("Unload took another mesh off the list")
 	}
 }
