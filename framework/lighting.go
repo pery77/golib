@@ -168,6 +168,14 @@ type Environment struct {
 	// worth having back, and a scene whose edges show little, such as soft
 	// shapes seen from above.
 	NoSmoothEdges bool
+
+	// SimpleLight lights the 3D with the sun, its shadows and the light all
+	// around from the sky and the ground, as the full light does for a
+	// rough surface, but leaves out lamps, light probes, reflections of the
+	// sky, reflection probes and screen-space reflections, and softens the
+	// sun's shadows with four samples instead of nine: for a phone, where
+	// each pixel's light is most of a frame. Water keeps the full light.
+	SimpleLight bool
 }
 
 // multisamples is how many samples a pixel Environment.Multisample takes.
@@ -350,6 +358,7 @@ type environmentUniforms struct {
 	hdriTurn          [4]float32 // the turn's cosine and sine, to turn a direction back onto the picture
 	bloom             float32    // 0 for none
 	noSmoothEdges     bool       // no FXAA
+	simpleLight       bool       // the sun, its shadows and the light around only
 	lightBloom        bool       // a quarter of the screen to start, three levels
 	blur              int        // halvings the picture is softened by; 0 for none
 	screenReflections bool
@@ -459,6 +468,7 @@ func (e Environment) uniforms() environmentUniforms {
 		u.lightBloom = e.LightBloom
 	}
 	u.noSmoothEdges = e.NoSmoothEdges
+	u.simpleLight = e.SimpleLight
 	u.samples = 1
 	if e.Multisample {
 		u.samples = multisamples
@@ -469,7 +479,7 @@ func (e Environment) uniforms() environmentUniforms {
 	}
 	// The blur is measured in the screen's pixels, fewer in the pass's.
 	u.blur = blurLevels(e.Blur * u.resolution)
-	u.screenReflections = !e.NoScreenReflections
+	u.screenReflections = !e.NoScreenReflections && !e.SimpleLight
 	u.shadows = !e.NoShadows && (u.sun[0] > 0 || u.sun[1] > 0 || u.sun[2] > 0)
 	u.shadowDistance = 50
 	if e.ShadowDistance > 0 {

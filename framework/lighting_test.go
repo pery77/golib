@@ -282,3 +282,30 @@ func TestLightBloomAndNoSmoothEdges(t *testing.T) {
 		t.Errorf("the zero Environment changed: light bloom %v, no smoothing %v, %d slices", u.lightBloom, u.noSmoothEdges, u.shadowSlices)
 	}
 }
+
+// A lit box drawn with the simple light: its shader compiles, and a face
+// the sun shines on comes out about as bright as with the full light.
+func TestSimpleLightInAWindow(t *testing.T) {
+	screen, capture := openTestWindow(t, 64, 64)
+	takeError()
+	camera := NewCamera3D(64, 64)
+	camera.Position, camera.Target = Vector3{Y: 4, Z: -0.01}, Vector3{}
+	box := NewBoxMesh()
+	draw := func(simple bool) int {
+		picture := capture(func() {
+			screen.Clear(Black)
+			screen.Begin3D(camera)
+			screen.SetEnvironment(Environment{SimpleLight: simple, NoBloom: true, SunDirection: Vector3{X: 0.2, Y: -1, Z: 0.3}})
+			screen.DrawMesh(box, Transform{Scale: Vector3{X: 2, Y: 0.5, Z: 2}}, Orange)
+			screen.End3D()
+		})
+		return int(picture.NRGBAAt(32, 32).R)
+	}
+	full, simple := draw(false), draw(true)
+	if err := takeError(); err != nil {
+		t.Fatal(err)
+	}
+	if full < 60 || simple < full-12 || simple > full+12 {
+		t.Errorf("the box's top is %d red with the full light and %d with the simple one: want them alike and lit", full, simple)
+	}
+}

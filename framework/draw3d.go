@@ -938,6 +938,36 @@ vec3 meshToWorld(vec3 n)
 
 // HAZE
 
+#ifdef SIMPLE
+// The sun's shadow for the simple light: four samples half a texel apart,
+// each blending the four texels around it, instead of nine.
+float sunShadowQuick(vec3 n)
+{
+    if (hasShadows == 0) return 1.0;
+    float depth = dot(worldPosition - eye, viewForward);
+    if (depth > shadowSplits.z) return 1.0;
+    int slice = depth < shadowSplits.x ? 0 : (depth < shadowSplits.y ? 1 : 2);
+    float texel = slice == 0 ? shadowTexels.x : (slice == 1 ? shadowTexels.y : shadowTexels.z);
+    float facing = clamp(dot(n, -sunDirection), 0.0, 1.0);
+    vec3 p = worldPosition + n * texel * (1.0 + 2.0 * (1.0 - facing));
+    float rows = max(shadowRows, 1.0);
+    mat4 m = slice == 0 ? shadowMatrix0 : (slice == 1 ? shadowMatrix1 : shadowMatrix2);
+    vec4 s = m * vec4(p, 1.0);
+    vec3 uvz = s.xyz / s.w * 0.5 + 0.5;
+    if (uvz.x < 0.0 || uvz.x > 1.0 || uvz.y < 0.0 || uvz.y > 1.0 || uvz.z > 1.0) return 1.0;
+    vec2 step = vec2(1.0 / (3.0 * shadowTexels.w), 1.0 / (rows * shadowTexels.w));
+    vec2 at = vec2((uvz.x + float(slice)) / 3.0, uvz.y / rows);
+    vec2 low = vec2((float(slice) + 0.5 / shadowTexels.w) / 3.0, step.y * 0.5);
+    vec2 high = vec2((float(slice) + 1.0 - 0.5 / shadowTexels.w) / 3.0, 1.0 / rows - step.y * 0.5);
+    float z = uvz.z - 0.0003;
+    float lit = texture(shadowMap, vec3(clamp(at + vec2(-0.5, -0.5) * step, low, high), z))
+        + texture(shadowMap, vec3(clamp(at + vec2(0.5, -0.5) * step, low, high), z))
+        + texture(shadowMap, vec3(clamp(at + vec2(-0.5, 0.5) * step, low, high), z))
+        + texture(shadowMap, vec3(clamp(at + vec2(0.5, 0.5) * step, low, high), z));
+    return lit * 0.25;
+}
+#endif
+
 #ifndef HAZE
 // SURFACE
 
@@ -1006,6 +1036,26 @@ void main()
         fragColor = vec4(finiteLight(albedo.rgb + glow) * alpha, alpha * coverage);
         return;
     }
+#ifdef SIMPLE
+    // Environment.SimpleLight: the sun, with its shadow, and the light all
+    // around, worked out as below, but no lamps, probes or reflections,
+    // whose sky a rough surface hardly shows.
+    rough = clamp(rough, 0.04, 1.0);
+    metal = clamp(metal, 0.0, 1.0);
+    vec3 v = normalize(eye - worldPosition);
+    vec3 f0 = mix(vec3(0.04), albedo.rgb, metal);
+    float sunLit = sunShadowQuick(n);
+    if (toonBands > 0.0) sunLit = smoothstep(0.4, 0.6, sunLit);
+    sunLit = mix(1.0, sunLit, sunShadowFade());
+    vec3 light = shade(n, v, -sunDirection, sunColor * sunLit, albedo.rgb, metal, rough, f0);
+    vec3 around = hasEnvironment == 1 ? surrounding(n) : mix(groundColor, skyColor, n.y * 0.5 + 0.5);
+#ifdef LIGHTMAPPED
+    around = texture(lightmap, lightcoord).rgb;
+#endif
+    float nv = max(dot(n, v), 0.0);
+    vec3 fresnel = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
+    light += ((1.0 - fresnel) * (1.0 - metal) * albedo.rgb + fresnel) * around * occlusion + glow;
+#else
     rough = clamp(rough, 0.04, 1.0);
     metal = clamp(metal, 0.0, 1.0);
     vec3 v = normalize(eye - worldPosition);
@@ -1087,6 +1137,7 @@ void main()
     light += ambient * occlusion + glow;
 #ifdef WATER
     light = waterLight(light, n, v, fresnel, mirrored);
+#endif
 #endif
 
     if (fog.w > 0.0) {
@@ -1508,6 +1559,7 @@ type programKind struct {
 	water       bool
 	haze        bool
 	mirror      bool // reflecting the pass's copy, for a smooth surface
+	simple      bool // Environment.SimpleLight
 }
 
 // mirrorRoughness is the roughness below which a surface reflects what the
@@ -1689,6 +1741,9 @@ func (r *state3D) surfaceProgram(m *material3D, kind programKind) *litProgram {
 	}
 	if kind.mirror {
 		fragment = strings.Replace(fragment, "#version 330\n", "#version 330\n#define MIRROR\n", 1)
+	}
+	if kind.simple {
+		fragment = strings.Replace(fragment, "#version 330\n", "#version 330\n#define SIMPLE\n", 1)
 	}
 	program, err := device.NewProgram(vertex, fragment)
 	if r.surfaces == nil {
@@ -2080,7 +2135,7 @@ func (r *state3D) draw(pass *pass3D) {
 			return
 		}
 		current, currentBent, currentLightmapped, currentWater, currentMirror = m, bent, lightmapped, water, mirroring
-		kind := programKind{animated: bent, lightmapped: lightmapped, water: water, mirror: mirroring}
+		kind := programKind{animated: bent, lightmapped: lightmapped, water: water, mirror: mirroring, simple: env.simpleLight && !water}
 		if p := r.surfaceProgram(m, kind); p != program {
 			program = p
 			frame(p)
