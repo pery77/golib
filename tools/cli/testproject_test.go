@@ -50,6 +50,8 @@ type testProject struct {
 	languageModels bool // the games built load language models
 	ffiRenamed     bool // the ffi module has no variable filename for -X to set
 
+	noNativeActivity bool // the game built for Android doesn't draw through golib
+
 	served    map[string]string // the files download finds, by URL
 	downloads []string          // the URLs downloaded
 }
@@ -176,6 +178,11 @@ func (tp *testProject) fakeGo(t *testing.T, call goCall) ([]byte, error) {
 		content := "the game"
 		if tp.rigidBodies {
 			content = "the game, with " + physicsMarker
+		}
+		// A game for Android carries raylib's entry point, unless the test
+		// says it doesn't draw through golib.
+		if slices.Contains(call.env, "GOOS=android") && !tp.noNativeActivity {
+			content += ", with " + nativeActivityEntry
 		}
 		if tp.languageModels {
 			content += ", with " + llmMarker

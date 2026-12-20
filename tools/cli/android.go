@@ -38,6 +38,9 @@ const (
 	androidToolsFolder   = "platform-tools"
 	androidToolsRevision = "37.0.3"
 	acceptLicenseFlag    = "--accept-license"
+	// nativeActivityEntry is the function Android's NativeActivity calls in
+	// libmain.so, which raylib's native app glue defines.
+	nativeActivityEntry = "ANativeActivity_onCreate"
 )
 
 // androidArchive is one zip of Google's repository.
@@ -438,6 +441,14 @@ func (c *cli) buildAPK(game string, release bool) (apk, id string) {
 		c.check("fail", fmt.Sprintf("cannot read %s: %v", c.shown(library), err))
 		return "", ""
 	}
+	// raylib's native app glue gives the library the function Android's
+	// NativeActivity calls first. A game whose main package never draws
+	// through golib, such as a server for a game played in browsers, has
+	// none, and its app would close as it opens.
+	if !bytes.Contains(data, []byte(nativeActivityEntry)) {
+		c.check("fail", fmt.Sprintf("%s doesn't run through golib.Run on Android, so its library has no %s and the app would close as it opens: golib android builds games that draw with golib, and a game that is something else, such as a server with its own Android app, builds that app its own way", shown, nativeActivityEntry))
+		return "", ""
+	}
 	c.check("ok", fmt.Sprintf("built %s (%s) for 64-bit ARM phones", c.shown(library), fileSize(int64(len(data)))))
 
 	manifest := apkManifest{id: id, label: info.Title, versionName: info.Version, versionCode: max(versionCode, 1), debuggable: !release}
@@ -680,6 +691,12 @@ func (c *cli) playOnPhone(game, apk, id string) {
 		text := strings.TrimSpace(string(output))
 		if strings.Contains(text, "INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
 			c.check("fail", fmt.Sprintf("the phone has %s already, signed with another key, and Android won't replace it: uninstall it, which deletes what it saved there, with: %s -s %s uninstall %s, then run golib android %s again", id, c.shown(c.adbPath()), phone, id, game))
+			return
+		}
+		if strings.Contains(text, "INSTALL_FAILED_USER_RESTRICTED") {
+			// Xiaomi's phones refuse apps from adb unless the developer
+			// options allow them, and ask on the screen for each one.
+			c.check("fail", fmt.Sprintf("the phone refused to install %s from this computer (INSTALL_FAILED_USER_RESTRICTED): on a Xiaomi, Redmi or POCO phone turn on \"Install via USB\" in the developer options, keep the phone unlocked and tap Install when it asks, then run golib android %s again", id, game))
 			return
 		}
 		c.check("fail", fmt.Sprintf("adb couldn't install %s on %s: %s", c.shown(apk), phone, text))

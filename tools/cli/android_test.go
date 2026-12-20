@@ -239,7 +239,7 @@ func TestAndroidBuildsAndPlays(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := checkAPK(t, apk)
-	if files["lib/arm64-v8a/libmain.so"] != "the game" {
+	if files["lib/arm64-v8a/libmain.so"] != "the game, with "+nativeActivityEntry {
 		t.Errorf("the APK's library: %q", files["lib/arm64-v8a/libmain.so"])
 	}
 	for _, text := range []string{"com.example.rocks", "Rocks", "1.2.0", "android.app.NativeActivity", "android.app.lib_name", "debuggable"} {
@@ -304,6 +304,28 @@ func TestAndroidFailures(t *testing.T) {
 	tp.c.adb = (&fakePhone{devices: "0A1B2C3D\tdevice\n", install: "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]"}).adb
 	if code := tp.c.android([]string{"rocks"}); code != 1 || !strings.Contains(tp.stdout.String(), "uninstall org.golib.rocks") {
 		t.Errorf("another key: exit code %d, output:\n%s", code, tp.stdout.String())
+	}
+
+	// A game that doesn't draw through golib, such as a server for a game
+	// played in browsers, has no NativeActivity entry point.
+	tp = newTestProject(t, "windows", "rocks")
+	installFakeNDK(t, tp)
+	tp.noNativeActivity = true
+	fake := &fakePhone{devices: "0A1B2C3D\tdevice\n"}
+	tp.c.adb = fake.adb
+	if code := tp.c.android([]string{"rocks"}); code != 1 || !strings.Contains(tp.stdout.String(), "doesn't run through golib.Run") {
+		t.Errorf("no NativeActivity: exit code %d, output:\n%s", code, tp.stdout.String())
+	}
+	if slices.ContainsFunc(fake.calls, func(args []string) bool { return slices.Contains(args, "install") }) {
+		t.Error("an app that would close as it opens was installed")
+	}
+
+	// A Xiaomi phone that doesn't allow installs over USB.
+	tp = newTestProject(t, "windows", "rocks")
+	installFakeNDK(t, tp)
+	tp.c.adb = (&fakePhone{devices: "0A1B2C3D\tdevice\n", install: "Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]"}).adb
+	if code := tp.c.android([]string{"rocks"}); code != 1 || !strings.Contains(tp.stdout.String(), "Install via USB") {
+		t.Errorf("installs over USB off: exit code %d, output:\n%s", code, tp.stdout.String())
 	}
 
 	// An unknown option.
