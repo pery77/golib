@@ -80,3 +80,12 @@ func TestMeshUnloadForgetsIt(t *testing.T) {
 		t.Error("Unload took another mesh off the list")
 	}
 }
+
+func TestLinearColorLevels(t *testing.T) {
+	for v := range 256 {
+		want := float32(math.Pow(float64(v)/255, 2.2))
+		if got := linearColor(Color{R: uint8(v), G: uint8(v), B: uint8(v), A: 255}); got[0] != want || got[1] != want || got[2] != want {
+			t.Fatalf("level %d became %v, want %v", v, got, want)
+		}
+	}
+}

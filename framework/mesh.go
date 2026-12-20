@@ -239,9 +239,10 @@ func NewMesh(vertices []Vertex, indices []int) *Mesh {
 	for i := range vertices {
 		normals[i] = vertices[i].Normal
 	}
+	m.indices = make([]uint32, 0, len(indices))
 	for t := 0; t < len(indices); t += 3 {
 		a, b, c := indices[t], indices[t+1], indices[t+2]
-		for _, i := range []int{a, b, c} {
+		for _, i := range [3]int{a, b, c} {
 			if i < 0 || i >= len(vertices) {
 				reportError(fmt.Errorf("golib.NewMesh: triangle %d names vertex %d, but there are %d", t/3, i, len(vertices)))
 				return &Mesh{}
@@ -255,6 +256,7 @@ func NewMesh(vertices []Vertex, indices []int) *Mesh {
 		}
 		m.indices = append(m.indices, uint32(a), uint32(b), uint32(c))
 	}
+	m.vertices = make([]float32, 0, len(vertices)*device.LayoutFloats[device.LayoutLit])
 	for i, v := range vertices {
 		color := [4]float32{1, 1, 1, 1}
 		if v.Color != (Color{}) {
@@ -270,9 +272,18 @@ func NewMesh(vertices []Vertex, indices []int) *Mesh {
 // linearColor returns c as four numbers from 0 to 1, its red, green and blue
 // turned from sRGB, as colors are given, into the linear light shaders mix.
 func linearColor(c Color) [4]float32 {
-	toLinear := func(v uint8) float32 { return float32(math.Pow(float64(v)/255, 2.2)) }
-	return [4]float32{toLinear(c.R), toLinear(c.G), toLinear(c.B), float32(c.A) / 255}
+	return [4]float32{linearLevels[c.R], linearLevels[c.G], linearLevels[c.B], float32(c.A) / 255}
 }
+
+// linearLevels holds each of a color's 256 levels made linear, worked out
+// once: a mesh of thousands of vertices made as a game runs would otherwise
+// spend most of its time raising them to a power, slow in a browser.
+var linearLevels = func() (levels [256]float32) {
+	for v := range levels {
+		levels[v] = float32(math.Pow(float64(v)/255, 2.2))
+	}
+	return levels
+}()
 
 // NewConeMesh returns a cone one meter across at its base and one meter high,
 // pointing up the Y axis, centered on 0, 0, 0, its base closed.
