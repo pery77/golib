@@ -270,3 +270,15 @@ func TestOneShadowSliceCoversTheDistance(t *testing.T) {
 		t.Errorf("ShadowSlices 7 became %d slices, want %d", u.shadowSlices, shadowCascades)
 	}
 }
+
+func TestLightBloomAndNoSmoothEdges(t *testing.T) {
+	if u := (Environment{LightBloom: true, NoSmoothEdges: true}).uniforms(); !u.lightBloom || !u.noSmoothEdges || u.bloom != 0.5 {
+		t.Errorf("LightBloom and NoSmoothEdges gave light %v, no smoothing %v, bloom %v", u.lightBloom, u.noSmoothEdges, u.bloom)
+	}
+	if u := (Environment{LightBloom: true, NoBloom: true}).uniforms(); u.bloom != 0 || u.lightBloom {
+		t.Errorf("NoBloom with LightBloom left bloom %v, light %v: want none", u.bloom, u.lightBloom)
+	}
+	if u := (Environment{}).uniforms(); u.lightBloom || u.noSmoothEdges || u.shadowSlices != shadowCascades {
+		t.Errorf("the zero Environment changed: light bloom %v, no smoothing %v, %d slices", u.lightBloom, u.noSmoothEdges, u.shadowSlices)
+	}
+}
