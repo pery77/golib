@@ -2390,7 +2390,7 @@ func (r *state3D) draw(pass *pass3D) {
 	device.ResolvePass()
 	width, height := pass.width, pass.height
 	if env.bloom > 0 {
-		r.glow(width, height)
+		r.glow(width, height, env.lightBloom)
 	}
 	if env.blur > 0 {
 		r.soften(width, height, env.blur)
@@ -2412,7 +2412,7 @@ func (r *state3D) draw(pass *pass3D) {
 	}
 	// A softened picture has no hard edges to smooth, nor has a
 	// multisampled one.
-	device.SetUniformInt(compose.smoothEdges, boolInt(smoothEdges3D && env.blur == 0 && env.samples == 1))
+	device.SetUniformInt(compose.smoothEdges, boolInt(smoothEdges3D && env.blur == 0 && env.samples == 1 && !env.noSmoothEdges))
 	device.End3D(compose.program)
 }
 

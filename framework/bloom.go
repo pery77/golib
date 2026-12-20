@@ -10,8 +10,14 @@ import "golib/internal/device"
 // and the compose shader adds the result to the picture.
 
 // bloomLevels is how many times the glow is shrunk: enough for a glow
-// across a fortieth of the screen.
-const bloomLevels = 6
+// across a fortieth of the screen. Light bloom shrinks it lightBloomLevels
+// times, starting at a quarter of the screen: the first shrinking's four
+// samples, each the average of four texels, still cover the sixteen
+// texels a quarter-size texel takes.
+const (
+	bloomLevels      = 6
+	lightBloomLevels = 3
+)
 
 const (
 	bloomDownShader = `#version 330
@@ -94,19 +100,24 @@ type bloomProgram struct {
 // bloomChain is the shrinking pictures, for one size of pass.
 type bloomChain struct {
 	width, height int
+	light         bool
 	levels        []device.WorkTarget
 }
 
 // glow draws the pass's glow into r.bloom.levels[0], for a pass width by
-// height texels, and leaves the pass's own target bound.
-func (r *state3D) glow(width, height int) {
-	if r.bloom.width != width || r.bloom.height != height {
+// height texels, light or not, and leaves the pass's own target bound.
+func (r *state3D) glow(width, height int, light bool) {
+	if r.bloom.width != width || r.bloom.height != height || r.bloom.light != light {
 		for _, l := range r.bloom.levels {
 			device.UnloadWorkTarget(l)
 		}
-		r.bloom = bloomChain{width: width, height: height}
+		r.bloom = bloomChain{width: width, height: height, light: light}
 		w, h := width, height
-		for range bloomLevels {
+		count := bloomLevels
+		if light {
+			w, h, count = w/2, h/2, lightBloomLevels
+		}
+		for range count {
 			w, h = max(1, w/2), max(1, h/2)
 			r.bloom.levels = append(r.bloom.levels, device.NewWorkTarget(w, h))
 		}

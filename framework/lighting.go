@@ -113,8 +113,13 @@ type Environment struct {
 	// Bloom is how strongly what is brighter than white glows: a glowing
 	// material, the sun off something shiny, a lamp close to a wall. 0
 	// counts as 0.5; ordinary lit colors never glow. NoBloom turns it off.
-	Bloom   float32
-	NoBloom bool
+	// LightBloom makes it cheaper, for a phone: started at a quarter of the
+	// screen instead of a half, and shrunk three times instead of six, so
+	// its glow is smaller, about a quarter as wide, and it costs about a
+	// quarter.
+	Bloom      float32
+	NoBloom    bool
+	LightBloom bool
 
 	// Blur softens the whole 3D picture by about this many pixels, as a
 	// camera out of focus sees it: for a menu, a map or a pause screen over
@@ -156,6 +161,13 @@ type Environment struct {
 	// with as many as it can; with only one, rare, its edges aren't smoothed
 	// at all. Default: off, as games made before it look.
 	Multisample bool
+
+	// NoSmoothEdges turns off the FXAA that smooths the 3D's edges when
+	// Multisample is off, which reads the picture five times a pixel as it
+	// goes onto the screen: for a phone, where that is a share of the frame
+	// worth having back, and a scene whose edges show little, such as soft
+	// shapes seen from above.
+	NoSmoothEdges bool
 }
 
 // multisamples is how many samples a pixel Environment.Multisample takes.
@@ -337,6 +349,8 @@ type environmentUniforms struct {
 	hdri              *HDRI
 	hdriTurn          [4]float32 // the turn's cosine and sine, to turn a direction back onto the picture
 	bloom             float32    // 0 for none
+	noSmoothEdges     bool       // no FXAA
+	lightBloom        bool       // a quarter of the screen to start, three levels
 	blur              int        // halvings the picture is softened by; 0 for none
 	screenReflections bool
 	resolution        float32 // the share of the screen's pixels across the pass is drawn at
@@ -442,7 +456,9 @@ func (e Environment) uniforms() environmentUniforms {
 		if e.Bloom > 0 {
 			u.bloom = e.Bloom
 		}
+		u.lightBloom = e.LightBloom
 	}
+	u.noSmoothEdges = e.NoSmoothEdges
 	u.samples = 1
 	if e.Multisample {
 		u.samples = multisamples
