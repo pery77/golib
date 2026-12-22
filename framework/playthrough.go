@@ -138,8 +138,8 @@ func (p *Playthrough) Run(updates int) error {
 
 // follow moves PlayingWithGamepad and PlayingWithTouch to what in, the input
 // of update, uses, as Run does with what the player uses. The mouse is used by
-// a Mouse item in this update, the wheel or a button: a finger lifted leaves
-// the pointer where the mouse had it, which isn't the mouse moving.
+// a Mouse item in this update, the wheel or a button: a pointer that jumps to
+// another finger isn't the mouse moving.
 func (p *Playthrough) follow(in *Input, update int) {
 	mouse := in.MouseWheel() != 0 ||
 		in.MouseDown(MouseLeft) || in.MouseDown(MouseRight) || in.MouseDown(MouseMiddle)

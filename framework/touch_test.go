@@ -203,3 +203,50 @@ func TestPlayingWithTouchFollowsThePlayer(t *testing.T) {
 		}
 	}
 }
+
+// What a finger drags is dropped where the finger lifted, not where the mouse
+// is, which on a phone is a corner.
+func TestPointerStaysWhereTheFingerLifted(t *testing.T) {
+	steps := []struct {
+		name           string
+		mouseX, mouseY float32
+		touches        []Touch
+		mouseUsed      bool
+		x, y           float32
+	}{
+		{name: "before any finger", mouseX: 5, mouseY: 6, x: 5, y: 6},
+		{name: "a finger lands", mouseX: 5, mouseY: 6, touches: oneFinger(1, 200, 600, true), x: 200, y: 600},
+		{name: "and moves", mouseX: 5, mouseY: 6, touches: oneFinger(1, 300, 400, false), x: 300, y: 400},
+		{name: "and lifts", mouseX: 5, mouseY: 6, x: 300, y: 400},
+		{name: "a frame later", mouseX: 5, mouseY: 6, x: 300, y: 400},
+		{name: "the mouse moves", mouseX: 50, mouseY: 60, mouseUsed: true, x: 50, y: 60},
+		{name: "and rests", mouseX: 50, mouseY: 60, x: 50, y: 60},
+	}
+	var finger fingerPointer
+	for _, step := range steps {
+		x, y := finger.point(step.mouseX, step.mouseY, step.touches, step.mouseUsed)
+		if x != step.x || y != step.y {
+			t.Errorf("%s: the pointer is at %v, %v, want %v, %v", step.name, x, y, step.x, step.y)
+		}
+	}
+}
+
+// The same under golib shot and in a Playthrough.
+func TestScriptedPointerStaysWhereTheFingerLifted(t *testing.T) {
+	script, err := parseInputScript("Mouse@2:5,6 Touch@10-20:200,600 Touch@15-30:300,400 Mouse@18:7,8 Mouse@40:50,60")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct {
+		update int
+		x, y   float32
+	}{{1, 0, 0}, {5, 5, 6}, {12, 200, 600}, {25, 300, 400}, {31, 300, 400}, {39, 300, 400}, {40, 50, 60}} {
+		in := script.at(want.update)
+		if x, y := in.MousePosition(); x != want.x || y != want.y {
+			t.Errorf("update %d: the pointer is at %v, %v, want %v, %v", want.update, x, y, want.x, want.y)
+		}
+	}
+	if in := script.at(31); in.MouseMoved() || in.MouseDown(MouseLeft) {
+		t.Error("a finger that lifts moves the pointer or leaves the left button down")
+	}
+}

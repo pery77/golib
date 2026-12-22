@@ -254,7 +254,7 @@ A game that calls `golib.SetShotState` also gets its state beside each picture, 
 | `MouseWheel@N:A` | Turns the mouse wheel by A notches in update N: up when positive, down when negative |
 | `GamepadLeftStick@N:X,Y`, `GamepadRightStick@N:X,Y` | Tilts a stick of gamepad 0 to X, Y, each from -1 to 1, in update N; it stays there until the next tilt |
 | `Tilt@N:X,Y` | Tilts the phone from update N on, as `Input.Tilt` reads it: X to the right and Y down, each from -1 to 1. A script with `Tilt` items has an accelerometer from its start; one without has none |
-| `Touch@N:X,Y`, `Touch@A-B:X,Y` | Puts a finger on the touch screen at pixel X, Y, for update N or from update A to update B. Each item is a finger of its own, so two whose updates overlap are two fingers at once |
+| `Touch@N:X,Y`, `Touch@A-B:X,Y` | Puts a finger on the touch screen at pixel X, Y, for update N or from update A to update B. Each item is a finger of its own, so two whose updates overlap are two fingers at once. The mouse pointer stays where the last one lifted until a later `Mouse@` moves it |
 | `GamepadName@N:NAME` | Names gamepad 0 NAME from update N on, with `\s` for a space, and connects it even before a button is pressed: `GamepadName@1:DualSense\sWireless\sController` makes `Input.GamepadType` say PlayStation, to see a game's PlayStation or Nintendo prompts, or how a long name fits. Without it the gamepad is named `golib shot` |
 | `Type@N:TEXT` | Types TEXT in update N, which `Input.TypedText` gives it. A space ends the item, so `\s` is a space and `\\` a backslash: `Type@30:LDA\s#1` types `LDA #1`. It presses no keys: add `Enter@N` and the like for those |
 

@@ -62,7 +62,8 @@ func (in *Input) TypedText() string {
 // downwards, however Run scales the screen to the window. Over the black bars
 // around the screen, the position is outside it. When the pointer leaves the
 // window, it keeps its last position inside it or gets values outside the
-// screen.
+// screen. On a touch screen it follows the oldest finger, and stays where the
+// last one lifted until the mouse is used (see [Input.Touches]).
 func (in *Input) MousePosition() (x, y float32) {
 	return in.mouseX, in.mouseY
 }

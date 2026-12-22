@@ -332,18 +332,30 @@ func inputScriptError(item, reason string) error {
 
 // pointerAt returns where the mouse pointer is in update number update: on the
 // oldest finger on the screen, as a finger moves the pointer in a window, or
-// else where the latest Mouse move put it, and 0, 0 before any.
+// else where the last finger lifted or a Mouse move after that put it, and
+// 0, 0 before any.
 func (s inputScript) pointerAt(update int) (x, y float32) {
 	for _, touch := range s.touches {
 		if update >= touch.first && update <= touch.last {
 			return touch.x, touch.y
 		}
 	}
+	lifted := 0 // the last update with a finger on the screen
+	for _, touch := range s.touches {
+		if touch.last < update {
+			lifted = max(lifted, touch.last)
+		}
+	}
+	if lifted > 0 {
+		x, y = s.pointerAt(lifted)
+	}
 	for _, move := range s.moves {
 		if move.update > update {
 			break
 		}
-		x, y = move.x, move.y
+		if move.update > lifted {
+			x, y = move.x, move.y
+		}
 	}
 	return x, y
 }

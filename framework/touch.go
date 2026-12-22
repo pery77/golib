@@ -81,7 +81,9 @@ func followTouchPlaying(fingers, keyboard, mouse, gamepad bool) {
 //	}
 //
 // The oldest finger also moves the mouse pointer and holds [MouseLeft] down, so
-// a tap works a menu written for a mouse without the game doing anything.
+// a tap works a menu written for a mouse without the game doing anything. The
+// pointer stays where the last finger lifted until the mouse is used, so what
+// is dragged with a finger is dropped where the finger left it.
 //
 // The slice belongs to this update: read it in Update, and don't keep it.
 func (in *Input) Touches() []Touch {
@@ -113,6 +115,29 @@ func (in *Input) TouchPressedIn(area Rectangle) bool {
 		}
 	}
 	return false
+}
+
+// fingerPointer moves the mouse pointer with the oldest finger on the screen.
+type fingerPointer struct {
+	x, y   float32 // where the oldest finger was last
+	lifted bool    // the last finger lifted, and nobody has used the mouse since
+}
+
+// point returns where the pointer is this frame, given where the mouse is, the
+// fingers on the screen and whether the mouse was used. Once the last finger
+// lifts, the pointer stays there: a phone's mouse is in a corner it never
+// leaves, and a game that acts as MouseLeft comes up would act there.
+func (p *fingerPointer) point(mouseX, mouseY float32, touches []Touch, mouseUsed bool) (x, y float32) {
+	switch {
+	case len(touches) > 0:
+		p.x, p.y, p.lifted = touches[0].Position.X, touches[0].Position.Y, true
+	case mouseUsed:
+		p.lifted = false
+	}
+	if p.lifted {
+		return p.x, p.y
+	}
+	return mouseX, mouseY
 }
 
 // deviceTouches returns the fingers the machine reports, in the pixel

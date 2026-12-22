@@ -234,7 +234,7 @@ Only these keys are read. There is no numeric keypad, and a raylib key code conv
 
 | Name | What it does |
 | --- | --- |
-| `Input.MousePosition` | `MousePosition() (x, y float32)`: the pointer, in screen pixels. Over the black bars or outside the window it can be outside the screen. |
+| `Input.MousePosition` | `MousePosition() (x, y float32)`: the pointer, in screen pixels. Over the black bars or outside the window it can be outside the screen. On a touch screen, the oldest finger, or where the last one lifted. |
 | `Input.MouseMoved` | `MouseMoved() bool`: the pointer moved since the previous update, even in another scene; false in the first update. Let the pointer pick a menu item only when it moves or clicks, so a pointer resting over a button doesn't fight the keys or pick one as a menu opens. |
 | `Input.MouseDown` | `MouseDown(button MouseButton) bool`: the button is held down. |
 | `Input.MousePressed` | `MousePressed(button MouseButton) bool`: the button went down since the previous update; true in one update per click. |
@@ -283,7 +283,7 @@ if input.MousePressed(golib.MouseLeft) && s.playButton.Contains(x, y) {
 
 ### Touch screen
 
-A game played in a browser on a phone or a tablet is played with fingers. The oldest finger on the screen moves the mouse pointer and holds `MouseLeft` down, so a menu or a button written for the mouse is worked by tapping it, with no touch code at all. Read the fingers themselves for controls a player holds, such as a steering pad or a thrust button, and for two of them at once.
+A game played in a browser on a phone or a tablet is played with fingers. The oldest finger on the screen moves the mouse pointer and holds `MouseLeft` down, so a menu or a button written for the mouse is worked by tapping it, with no touch code at all. The pointer stays where the last finger lifted until the mouse is used, so a game that acts as the button comes up, such as one that drags cards or aims a kick, finds it where the finger left it. Read the fingers themselves for controls a player holds, such as a steering pad or a thrust button, and for two of them at once.
 
 **One build plays both ways.** The same web build is opened on a phone and on a computer, so don't ask what the machine can do: ask `PlayingWithTouch` how the player is playing, and draw on-screen controls only then. It starts true on a phone or a tablet and false everywhere else, a computer with a touch screen included, and from then on it follows the player: a finger turns it on, and the keyboard, the mouse or a gamepad turns it off.
 

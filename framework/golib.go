@@ -353,6 +353,7 @@ func runWindow(game Game, config Config) error {
 		frames    int // drawn so far
 		counter   frameCounter
 		touches   []Touch // this frame's fingers, kept between frames to reuse
+		finger    fingerPointer
 
 		// The mouse pointer as the frame before saw it, for whether it moved.
 		pointerKnown               bool
@@ -408,12 +409,17 @@ func runWindow(game Game, config Config) error {
 		spriteX, spriteY := mouseX, mouseY // the mouse sprite follows the mouse, not a finger
 		// The oldest finger on a touch screen moves the mouse pointer and holds
 		// its left button, so a tap works a game written for a mouse.
+		// It stays where the finger lifted until the mouse is used.
 		touches = deviceTouches(touches, fit, screenWidth, screenHeight)
-		if len(touches) > 0 {
-			mouseX, mouseY = touches[0].Position.X, touches[0].Position.Y
-		}
-		mouseDown, mousePressed := mouseWithTouch(touches, deviceMouseDown, deviceMousePressed)
 		wheel := device.MouseWheel()
+		// The mouse is read from the machine, not from queue: a finger holds
+		// its left button too.
+		mouseUsed := pointerKnown && (pointerX != lastPointerX || pointerY != lastPointerY)
+		lastPointerX, lastPointerY, pointerKnown = pointerX, pointerY, true
+		mouseUsed = mouseUsed || wheel != 0 ||
+			deviceMouseDown(MouseLeft) || deviceMouseDown(MouseRight) || deviceMouseDown(MouseMiddle)
+		mouseX, mouseY = finger.point(mouseX, mouseY, touches, mouseUsed)
+		mouseDown, mousePressed := mouseWithTouch(touches, deviceMouseDown, deviceMousePressed)
 		queue.readMouse(mouseX, mouseY, wheel, mouseDown, mousePressed)
 		moveX, moveY := device.MouseMovement()
 		queue.readMovement(moveX, moveY)
@@ -425,12 +431,7 @@ func runWindow(game Game, config Config) error {
 		// Whether the game shows on-screen controls follows what the player
 		// last used, so one web build is played with fingers on a phone and
 		// with the keyboard and the mouse on a computer, and so does whether
-		// its prompts show gamepad buttons or keys. The mouse is read from
-		// the machine, not from queue: a finger holds its left button too.
-		mouseUsed := pointerKnown && (pointerX != lastPointerX || pointerY != lastPointerY)
-		lastPointerX, lastPointerY, pointerKnown = pointerX, pointerY, true
-		mouseUsed = mouseUsed || wheel != 0 ||
-			deviceMouseDown(MouseLeft) || deviceMouseDown(MouseRight) || deviceMouseDown(MouseMiddle)
+		// its prompts show gamepad buttons or keys.
 		followTouchPlaying(len(touches) > 0, queue.keyboardUsed, mouseUsed, queue.gamepadUsed)
 		followGamepadPlaying(len(touches) > 0, queue.keyboardUsed, mouseUsed, queue.gamepadUsed)
 		frameUpdates := gameClock.advanceUnlessPaused(now-last, !focused && config.PauseUnfocused)
