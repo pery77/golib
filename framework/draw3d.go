@@ -575,13 +575,26 @@ vec3 surrounding(vec3 n)
 // where the shadows end.
 float sunShadowAt(vec3 p, int slice, int radius);
 
+// Which of the sun's slices holds a point at depth, a slice's matrix and the
+// size of its texels. With one slice there is nothing to choose, which a
+// phone's graphics card notices, asked at each pixel.
+#ifdef ONE_SLICE
+#define sunSlice(depth) 0
+#define sunMatrix(slice) shadowMatrix0
+#define sunTexel(slice) shadowTexels.x
+#else
+int sunSlice(float depth) { return depth < shadowSplits.x ? 0 : (depth < shadowSplits.y ? 1 : 2); }
+mat4 sunMatrix(int slice) { return slice == 0 ? shadowMatrix0 : (slice == 1 ? shadowMatrix1 : shadowMatrix2); }
+float sunTexel(int slice) { return slice == 0 ? shadowTexels.x : (slice == 1 ? shadowTexels.y : shadowTexels.z); }
+#endif
+
 float sunShadow(vec3 n)
 {
     if (hasShadows == 0) return 1.0;
     float depth = dot(worldPosition - eye, viewForward);
     if (depth > shadowSplits.z) return 1.0;
-    int slice = depth < shadowSplits.x ? 0 : (depth < shadowSplits.y ? 1 : 2);
-    float texel = slice == 0 ? shadowTexels.x : (slice == 1 ? shadowTexels.y : shadowTexels.z);
+    int slice = sunSlice(depth);
+    float texel = sunTexel(slice);
     // Moved off the surface along its normal, more where the sun grazes it,
     // so a surface doesn't shade itself.
     float facing = clamp(dot(n, -sunDirection), 0.0, 1.0);
@@ -605,8 +618,7 @@ float sunShadowFade()
 float sunShadowAt(vec3 p, int slice, int radius)
 {
     float rows = max(shadowRows, 1.0);
-    mat4 m = slice == 0 ? shadowMatrix0 : (slice == 1 ? shadowMatrix1 : shadowMatrix2);
-    vec4 s = m * vec4(p, 1.0);
+    vec4 s = sunMatrix(slice) * vec4(p, 1.0);
     vec3 uvz = s.xyz / s.w * 0.5 + 0.5;
     if (uvz.x < 0.0 || uvz.x > 1.0 || uvz.y < 0.0 || uvz.y > 1.0 || uvz.z > 1.0) return 1.0;
     vec2 step = vec2(1.0 / (3.0 * shadowTexels.w), 1.0 / (rows * shadowTexels.w));
@@ -946,13 +958,12 @@ float sunShadowQuick(vec3 n)
     if (hasShadows == 0) return 1.0;
     float depth = dot(worldPosition - eye, viewForward);
     if (depth > shadowSplits.z) return 1.0;
-    int slice = depth < shadowSplits.x ? 0 : (depth < shadowSplits.y ? 1 : 2);
-    float texel = slice == 0 ? shadowTexels.x : (slice == 1 ? shadowTexels.y : shadowTexels.z);
+    int slice = sunSlice(depth);
+    float texel = sunTexel(slice);
     float facing = clamp(dot(n, -sunDirection), 0.0, 1.0);
     vec3 p = worldPosition + n * texel * (1.0 + 2.0 * (1.0 - facing));
     float rows = max(shadowRows, 1.0);
-    mat4 m = slice == 0 ? shadowMatrix0 : (slice == 1 ? shadowMatrix1 : shadowMatrix2);
-    vec4 s = m * vec4(p, 1.0);
+    vec4 s = sunMatrix(slice) * vec4(p, 1.0);
     vec3 uvz = s.xyz / s.w * 0.5 + 0.5;
     if (uvz.x < 0.0 || uvz.x > 1.0 || uvz.y < 0.0 || uvz.y > 1.0 || uvz.z > 1.0) return 1.0;
     vec2 step = vec2(1.0 / (3.0 * shadowTexels.w), 1.0 / (rows * shadowTexels.w));
@@ -1014,11 +1025,15 @@ void main()
     occlusion = 1.0;
 #endif
 
-    if (alphaMode == 1 && albedo.a < alphaCutoff) discard;
     float alpha = alphaMode == 2 ? albedo.a : 1.0;
+    float coverage = 1.0;
+#ifdef CUTOUT
+    // Only what is cut out has a program with discard in it: a phone's
+    // graphics card draws all of what is hidden behind something else when
+    // the program could discard, whether it does or not.
+    if (alphaMode == 1 && albedo.a < alphaCutoff) discard;
     // Cut out by coverage: the opacity, sharpened to a pixel's width around
     // the cutoff, says how many samples the pixel covers.
-    float coverage = 1.0;
     if (alphaMode == 3) {
         float a = albedo.a;
         if (hasBaseTexture == 1) {
@@ -1032,6 +1047,7 @@ void main()
         coverage = clamp((a - alphaCutoff) / max(fwidth(a), 0.0001) + 0.5, 0.0, 1.0);
         if (coverage <= 0.0) discard;
     }
+#endif
     if (unlit == 1) {
         fragColor = vec4(finiteLight(albedo.rgb + glow) * alpha, alpha * coverage);
         return;
@@ -1535,9 +1551,9 @@ type state3D struct {
 	lampInstances []float32     // the instances a lamp's shadow tile sees, for the tile being drawn
 	lampGroups    []shadowGroup // their groups
 
-	shadowBent     *shadowProgram  // the shadow program that bends, once a pass needs it
-	decals         *decalProgram   // the program that presses decals, once a pass has one
-	outline        *outlineProgram // the programs that draw outlines, once a pass has one
+	shadows        map[shadowKind]*shadowProgram // the shadow programs that bend or cut out, once a pass needs them, nil for one that didn't compile
+	decals         *decalProgram                 // the program that presses decals, once a pass has one
+	outline        *outlineProgram               // the programs that draw outlines, once a pass has one
 	outlineBent    *outlineProgram
 	hazeBlender    *hazeBlendProgram // the program that lays haze over the pass, once a pass has haze
 	hazeTarget     device.WorkTarget // the picture haze is walked into
@@ -1550,8 +1566,8 @@ type state3D struct {
 }
 
 // programKind says which lit program a draw needs: with a game's own
-// surface, bending what it draws by bones and shape keys, and lit by a
-// lightmap.
+// surface, bending what it draws by bones and shape keys, lit by a
+// lightmap, cut out of its texture.
 type programKind struct {
 	surface     string
 	animated    bool
@@ -1560,6 +1576,8 @@ type programKind struct {
 	haze        bool
 	mirror      bool // reflecting the pass's copy, for a smooth surface
 	simple      bool // Environment.SimpleLight
+	cutout      bool // alphaMask or alphaCoverage: the only ones that discard
+	oneSlice    bool // the sun's shadows are in one slice
 }
 
 // mirrorRoughness is the roughness below which a surface reflects what the
@@ -1709,17 +1727,24 @@ func locateLit(program device.Program) litProgram {
 // surfaceProgram returns the lit program for a material: the plain one, or,
 // for one with a shader of the game's own, that shader's, compiled the first
 // time a material uses it, one that bends what it draws for animated
-// meshes, and one lit by a lightmap. A shader that doesn't compile is
-// reported, and the material drawn with the plain program.
+// meshes, one lit by a lightmap, and one that cuts out. A shader that
+// doesn't compile is reported, and the material drawn with the plain
+// program, or the plain one that cuts out.
 func (r *state3D) surfaceProgram(m *material3D, kind programKind) *litProgram {
 	kind.surface = m.surface
 	animated, lightmapped, water := kind.animated, kind.lightmapped, kind.water
 	if kind == (programKind{}) {
 		return &r.lit
 	}
+	plain := func() *litProgram {
+		if cut := (programKind{cutout: true}); kind.cutout && kind != cut {
+			return r.surfaceProgram(&material3D{}, cut)
+		}
+		return &r.lit
+	}
 	if p, ok := r.surfaces[kind]; ok {
 		if p == nil {
-			return &r.lit
+			return plain()
 		}
 		return p
 	}
@@ -1745,6 +1770,12 @@ func (r *state3D) surfaceProgram(m *material3D, kind programKind) *litProgram {
 	if kind.simple {
 		fragment = strings.Replace(fragment, "#version 330\n", "#version 330\n#define SIMPLE\n", 1)
 	}
+	if kind.cutout {
+		fragment = strings.Replace(fragment, "#version 330\n", "#version 330\n#define CUTOUT\n", 1)
+	}
+	if kind.oneSlice {
+		fragment = strings.Replace(fragment, "#version 330\n", "#version 330\n#define ONE_SLICE\n", 1)
+	}
 	program, err := device.NewProgram(vertex, fragment)
 	if r.surfaces == nil {
 		r.surfaces = map[programKind]*litProgram{}
@@ -1756,7 +1787,7 @@ func (r *state3D) surfaceProgram(m *material3D, kind programKind) *litProgram {
 			reportError(fmt.Errorf("golib: the 3D's animated, lightmapped, water or reflecting shader doesn't compile on this graphics card: %w", err))
 		}
 		r.surfaces[kind] = nil
-		return &r.lit
+		return plain()
 	}
 	p := locateLit(program)
 	r.surfaces[kind] = &p
@@ -1777,8 +1808,10 @@ func (r *state3D) unload() {
 			device.UnloadProgram(p.program)
 		}
 	}
-	if r.shadowBent != nil {
-		device.UnloadProgram(r.shadowBent.program)
+	for _, p := range r.shadows {
+		if p != nil {
+			device.UnloadProgram(p.program)
+		}
 	}
 	if r.decals != nil && r.decals.program.ID != 0 {
 		device.UnloadProgram(r.decals.program)
@@ -2135,7 +2168,8 @@ func (r *state3D) draw(pass *pass3D) {
 			return
 		}
 		current, currentBent, currentLightmapped, currentWater, currentMirror = m, bent, lightmapped, water, mirroring
-		kind := programKind{animated: bent, lightmapped: lightmapped, water: water, mirror: mirroring, simple: env.simpleLight && !water}
+		kind := programKind{animated: bent, lightmapped: lightmapped, water: water, mirror: mirroring, simple: env.simpleLight && !water,
+			cutout: m.alpha == alphaMask, oneSlice: shadows && env.shadowSlices == 1}
 		if p := r.surfaceProgram(m, kind); p != program {
 			program = p
 			frame(p)

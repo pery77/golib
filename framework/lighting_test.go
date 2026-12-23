@@ -309,3 +309,51 @@ func TestSimpleLightInAWindow(t *testing.T) {
 		t.Errorf("the box's top is %d red with the full light and %d with the simple one: want them alike and lit", full, simple)
 	}
 }
+
+// The sun's shadows in one slice have a shader of their own, which doesn't
+// choose among three: the box's shadow still falls on the ground, with the
+// full light and the simple one.
+func TestOneShadowSliceInAWindow(t *testing.T) {
+	screen, capture := openTestWindow(t, 64, 64)
+	takeError()
+	camera := NewCamera3D(64, 64)
+	camera.Position, camera.Target = Vector3{Y: 6, Z: -0.01}, Vector3{} // looking down
+	ground, box := NewPlaneMesh(), NewBoxMesh()
+	// How many pixels across the middle the box's shadow darkens.
+	dark := func(environment Environment) int {
+		environment.SunDirection, environment.NoBloom = Vector3{X: 1, Y: -1}, true
+		environment.ShadowDistance = 12
+		draw := func(noShadows bool) func(x int) int {
+			environment.NoShadows = noShadows
+			picture := capture(func() {
+				screen.Begin3D(camera)
+				screen.SetEnvironment(environment)
+				screen.DrawMesh(ground, Transform{Scale: Vector3{X: 20, Z: 20}}, White)
+				screen.DrawMesh(box, Transform{Position: Vector3{Y: 2}, Scale: Vector3{X: 0.6, Y: 0.2, Z: 0.6}}, White)
+				screen.End3D()
+			})
+			return func(x int) int {
+				c := picture.NRGBAAt(x, 32)
+				return int(c.R) + int(c.G) + int(c.B)
+			}
+		}
+		shaded, plain := draw(false), draw(true)
+		count := 0
+		for x := range 64 {
+			if shaded(x) < plain(x)-60 {
+				count++
+			}
+		}
+		return count
+	}
+	for _, simple := range []bool{false, true} {
+		three := dark(Environment{SimpleLight: simple})
+		one := dark(Environment{SimpleLight: simple, ShadowSlices: 1})
+		if three < 3 || one < three-2 || one > three+2 {
+			t.Errorf("SimpleLight %v: the box's shadow is %d pixels wide in one slice and %d in three, want them alike", simple, one, three)
+		}
+	}
+	if err := takeError(); err != nil {
+		t.Fatal(err)
+	}
+}

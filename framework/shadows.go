@@ -2,6 +2,8 @@ package golib
 
 import (
 	"math"
+	"slices"
+	"strings"
 
 	"golib/internal/device"
 )
@@ -193,7 +195,7 @@ func lampShadowsFor(lights []Light) lampShadows {
 // drawLampShadows draws the solid groups into the lamps' tiles: into each,
 // only what its view holds, as a spotlight sees little of a world.
 func (r *state3D) drawLampShadows(lamps *lampShadows, groups []shadowGroup, clear bool) {
-	programs := r.shadowPrograms(groups)
+	kinds := shadowKinds(groups)
 	culling := true
 	device.SetCulling(true)
 	for k, view := range lamps.tiles {
@@ -201,8 +203,8 @@ func (r *state3D) drawLampShadows(lamps *lampShadows, groups []shadowGroup, clea
 		device.BeginShadow(r.shadowMap, x, y, lampTile, lampTile, clear && k == 0)
 		lightViewProjection := [16]float32(view)
 		seen := r.seenBy(frustumOf(view), groups)
-		for bending, s := range programs {
-			r.drawShadowGroups(s, &lightViewProjection, seen, bending == 1, &culling)
+		for _, kind := range kinds {
+			r.drawShadowGroups(kind, &lightViewProjection, seen, &culling)
 		}
 	}
 	device.EndShadow()
@@ -253,19 +255,26 @@ func (r *state3D) seenBy(sight frustum, groups []shadowGroup) []shadowGroup {
 	return seen
 }
 
-// shadowPrograms returns the programs the groups' shadows are drawn with:
-// the plain one, and the one that bends when any group is animated.
-func (r *state3D) shadowPrograms(groups []shadowGroup) []*shadowProgram {
-	programs := []*shadowProgram{&r.shadow}
-	for _, g := range groups {
-		if g.animation.stride > 0 {
-			if bent := r.bentShadow(); bent != nil {
-				programs = append(programs, bent)
-			}
-			break
+// shadowKind says which shadow program a group needs: one that bends what it
+// draws, and one that cuts it out of its texture. The plain one, for all the
+// rest, never discards, so a graphics card draws its depth without running
+// anything for each pixel.
+type shadowKind struct{ bent, cutout bool }
+
+func (g *shadowGroup) kind() shadowKind {
+	return shadowKind{bent: g.animation.stride > 0, cutout: g.material.alpha == alphaMask}
+}
+
+// shadowKinds returns the kinds of program the groups' shadows need, each
+// once.
+func shadowKinds(groups []shadowGroup) []shadowKind {
+	var kinds []shadowKind
+	for i := range groups {
+		if kind := groups[i].kind(); !slices.Contains(kinds, kind) {
+			kinds = append(kinds, kind)
 		}
 	}
-	return programs
+	return kinds
 }
 
 // The program that draws depth into a shadow map: everything solid, and of
@@ -301,27 +310,26 @@ in float opacity;
 uniform sampler2D baseTexture;
 uniform int hasBaseTexture;
 uniform float baseOpacity;
-uniform int cutout;
 uniform float alphaCutoff;
 
 void main()
 {
-    if (cutout == 1) {
-        float a = baseOpacity * opacity;
-        if (hasBaseTexture == 1) a *= texture(baseTexture, texcoord).a;
-        if (a < alphaCutoff) discard;
-    }
+#ifdef CUTOUT
+    float a = baseOpacity * opacity;
+    if (hasBaseTexture == 1) a *= texture(baseTexture, texcoord).a;
+    if (a < alphaCutoff) discard;
+#endif
 }
 `
 )
 
 // shadowProgram draws depth into the shadow map.
 type shadowProgram struct {
-	program                          device.Program
-	lightViewProjection              int32
-	baseTexture, hasBaseTexture      int32
-	baseOpacity, cutout, alphaCutoff int32
-	bending                          bendingUniforms
+	program                     device.Program
+	lightViewProjection         int32
+	baseTexture, hasBaseTexture int32
+	baseOpacity, alphaCutoff    int32
+	bending                     bendingUniforms
 }
 
 // locateShadow finds where the shadow shader's uniforms sit in program.
@@ -330,29 +338,40 @@ func locateShadow(program device.Program) shadowProgram {
 	return shadowProgram{
 		program: program, lightViewProjection: at("lightViewProjection"),
 		baseTexture: at("baseTexture"), hasBaseTexture: at("hasBaseTexture"),
-		baseOpacity: at("baseOpacity"), cutout: at("cutout"), alphaCutoff: at("alphaCutoff"),
+		baseOpacity: at("baseOpacity"), alphaCutoff: at("alphaCutoff"),
 		bending: locateBending(program),
 	}
 }
 
-// bentShadow returns the shadow program that bends what it draws, made the
-// first time a pass casts the shadow of something animated, or nil when it
-// doesn't compile.
-func (r *state3D) bentShadow() *shadowProgram {
-	if r.shadowBent == nil {
-		program, err := compile3D("animated shadow", animated3D(shadowVertexShader), shadowFragmentShader)
-		if err != nil {
-			reportError(err)
-			r.shadowBent = &shadowProgram{}
-		} else {
-			p := locateShadow(program)
-			r.shadowBent = &p
-		}
+// shadowProgram returns the shadow program of a kind: the plain one, or one
+// made the first time a pass casts the shadow of something animated or cut
+// out, or nil when it doesn't compile.
+func (r *state3D) shadowProgram(kind shadowKind) *shadowProgram {
+	if kind == (shadowKind{}) {
+		return &r.shadow
 	}
-	if r.shadowBent.program.ID == 0 {
+	if p, ok := r.shadows[kind]; ok {
+		return p
+	}
+	vertex, fragment := shadowVertexShader, shadowFragmentShader
+	if kind.bent {
+		vertex = animated3D(vertex)
+	}
+	if kind.cutout {
+		fragment = strings.Replace(fragment, "#version 330\n", "#version 330\n#define CUTOUT\n", 1)
+	}
+	if r.shadows == nil {
+		r.shadows = map[shadowKind]*shadowProgram{}
+	}
+	r.shadows[kind] = nil
+	program, err := compile3D("animated or cut out shadow", vertex, fragment)
+	if err != nil {
+		reportError(err)
 		return nil
 	}
-	return r.shadowBent
+	p := locateShadow(program)
+	r.shadows[kind] = &p
+	return &p
 }
 
 // shadowMapFor makes sure the shadow map is there, tall enough for the
@@ -370,39 +389,40 @@ func (r *state3D) shadowMapFor(lamps bool) int {
 }
 
 // drawShadows draws the solid groups into the sun's shadow map, one slice at
-// a time, and leaves the pass's own target bound: those that aren't
-// animated, then those that are, with the program that bends them.
+// a time, and leaves the pass's own target bound: one kind of group after
+// another, each with its program.
 func (r *state3D) drawShadows(c *cascades, groups []shadowGroup) {
-	programs := r.shadowPrograms(groups)
+	kinds := shadowKinds(groups)
 	culling := true
 	device.SetCulling(true)
 	for k := range c.count {
 		device.BeginShadow(r.shadowMap, k*shadowResolution, 0, shadowResolution, shadowResolution, k == 0)
 		lightViewProjection := [16]float32(c.viewProjections[k])
-		for bending, s := range programs {
-			r.drawShadowGroups(s, &lightViewProjection, groups, bending == 1, &culling)
+		for _, kind := range kinds {
+			r.drawShadowGroups(kind, &lightViewProjection, groups, &culling)
 		}
 	}
 	device.EndShadow()
 	device.SetCulling(true)
 }
 
-// drawShadowGroups draws, with s, the groups that are animated, when bent
-// is true, or those that aren't.
-func (r *state3D) drawShadowGroups(s *shadowProgram, lightViewProjection *[16]float32, groups []shadowGroup, bent bool, culling *bool) {
+// drawShadowGroups draws the groups of one kind, with its program.
+func (r *state3D) drawShadowGroups(kind shadowKind, lightViewProjection *[16]float32, groups []shadowGroup, culling *bool) {
+	s := r.shadowProgram(kind)
+	if s == nil {
+		return // reported as it didn't compile
+	}
 	device.UseProgram(s.program)
 	device.SetUniformInt(s.baseTexture, 0)
 	device.SetUniformMatrix(s.lightViewProjection, lightViewProjection)
 	var current *material3D
 	for _, g := range groups {
-		if (g.animation.stride > 0) != bent {
+		if g.kind() != kind {
 			continue
 		}
 		if m := g.material; m != current {
 			current = m
-			cut := m.alpha == alphaMask
-			device.SetUniformInt(s.cutout, boolInt(cut))
-			if cut {
+			if kind.cutout {
 				device.SetUniform(s.baseOpacity, 1, [4]float32{m.baseColor[3]})
 				device.SetUniform(s.alphaCutoff, 1, [4]float32{m.alphaCutoff})
 				if gpu := m.baseTexture.upload(); gpu.ID != 0 {
@@ -417,7 +437,7 @@ func (r *state3D) drawShadowGroups(s *shadowProgram, lightViewProjection *[16]fl
 				device.SetCulling(*culling)
 			}
 		}
-		if bent {
+		if kind.bent {
 			s.bending.set(g.animation)
 		}
 		device.DrawMeshInstanced(g.gpu, g.instances)

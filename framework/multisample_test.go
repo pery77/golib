@@ -5,6 +5,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"slices"
+	"strings"
 	"testing"
 
 	"golib/internal/gltf"
@@ -176,5 +178,107 @@ func TestMultisampleSmoothsCutOuts(t *testing.T) {
 		if lit < 64*64/4 || lit > 64*64*7/8 {
 			t.Errorf("%s Multisample %d of the view's %d pixels are lit, want part of it cut away", name, lit, 64*64)
 		}
+	}
+}
+
+// Only the programs for what is cut out can discard: one that could makes a
+// phone's graphics card draw all of what is hidden behind something else.
+func TestOnlyCutOutsDiscard(t *testing.T) {
+	for name, shader := range map[string]string{"lit": litFragmentShader, "shadow": shadowFragmentShader} {
+		var open []string
+		found := 0
+		for _, line := range strings.Split(shader, "\n") {
+			code, _, _ := strings.Cut(line, "//")
+			switch code = strings.TrimSpace(code); {
+			case strings.HasPrefix(code, "#if"):
+				open = append(open, code)
+			case strings.HasPrefix(code, "#endif"):
+				open = open[:len(open)-1]
+			case strings.HasPrefix(code, "#else"):
+				open[len(open)-1] = "#else"
+			case strings.Contains(code, "discard"):
+				found++
+				if !slices.Contains(open, "#ifdef CUTOUT") {
+					t.Errorf("the %s shader discards outside #ifdef CUTOUT: %s", name, code)
+				}
+			}
+		}
+		if found == 0 {
+			t.Errorf("the %s shader never discards, so nothing is cut out", name)
+		}
+	}
+}
+
+// What is cut out of a texture casts the shadow of what is left of it, and
+// is cut out with the simple light and one slice of shadows too.
+func TestCutOutsCastTheirShape(t *testing.T) {
+	useAssets(t, map[string][]byte{"models/cut.glb": cutOutGLB(t)})
+	screen, capture := openTestWindow(t, 64, 64)
+	takeError()
+	cut := NewModel("models/cut.glb")
+	if err := cut.Err(); err != nil {
+		t.Fatal(err)
+	}
+	ground, box := NewPlaneMesh(), NewBoxMesh()
+	camera := NewCamera3D(64, 64)
+	camera.Position, camera.Target = Vector3{Y: 5, Z: -0.01}, Vector3{} // looking down
+	// The square lies flat above the ground, its shadow beside it.
+	flat := Transform{Position: Vector3{X: -1.2, Y: 1.5}, Rotation: Rotation{Pitch: 90}}
+	for name, env := range map[string]Environment{
+		"full": {}, "simple": {SimpleLight: true}, "one slice": {SimpleLight: true, ShadowSlices: 1},
+	} {
+		env.NoBloom, env.SunDirection, env.ShadowDistance = true, Vector3{X: 1.6, Y: -1}, 15
+		draw := func(with, shadows bool) *image.NRGBA {
+			env.NoShadows = !shadows
+			return capture(func() {
+				screen.Begin3D(camera)
+				screen.SetEnvironment(env)
+				screen.DrawMesh(ground, Transform{Scale: Vector3{X: 20, Z: 20}}, Gray)
+				if with {
+					screen.DrawModel(cut, flat, White)
+				}
+				screen.End3D()
+			})
+		}
+		empty, plain, shaded := draw(false, false), draw(true, false), draw(true, true)
+		sum := func(p *image.NRGBA, x, y int) int {
+			c := p.NRGBAAt(x, y)
+			return int(c.R) + int(c.G) + int(c.B)
+		}
+		seen, shadow := 0, 0
+		for y := range 64 {
+			for x := range 64 {
+				if sum(plain, x, y) > sum(empty, x, y)+60 {
+					seen++
+				} else if sum(shaded, x, y) < sum(plain, x, y)-40 {
+					shadow++
+				}
+			}
+		}
+		// The same square whole, from a thin box, casts more: part of its
+		// shadow falls under it, where the cut-out's shows through the cut.
+		env.NoShadows = false
+		whole := capture(func() {
+			screen.Begin3D(camera)
+			screen.SetEnvironment(env)
+			screen.DrawMesh(ground, Transform{Scale: Vector3{X: 20, Z: 20}}, Gray)
+			screen.DrawMesh(box, Transform{Position: flat.Position, Scale: Vector3{X: 2, Y: 0.01, Z: 2}}, White)
+			screen.End3D()
+		})
+		uncut := 0
+		for y := range 64 {
+			for x := range 64 {
+				if sum(whole, x, y) < sum(empty, x, y)-40 {
+					uncut++
+				}
+			}
+		}
+		if seen == 0 || shadow < uncut/3 || shadow > uncut*4/5 {
+			t.Errorf("%s: %d pixels of the cut-out and %d of its shadow, against %d of the whole square's: want clearly less, and not none", name, seen, shadow, uncut)
+		}
+		t.Logf("%s: seen %d, shadow %d, whole %d", name, seen, shadow, uncut)
+	}
+	if err := takeError(); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -104,10 +104,11 @@ type Environment struct {
 	NoShadows      bool
 	// ShadowSlices is how many slices the view to ShadowDistance is cut into
 	// for the sun's shadows, from 1 to 3, 0 counting as 3. Each is drawn
-	// again from the sun, so 1 draws the shadows a third as often as 3:
-	// enough for a scene seen whole, such as a board from above, with
-	// ShadowDistance just past it, while a view into the distance needs 3
-	// to keep shadows near the camera sharp.
+	// again from the sun, so 1 draws the shadows a third as often as 3, and
+	// each pixel is spared choosing among them: enough for a scene seen
+	// whole, such as a board from above, with ShadowDistance just past it,
+	// while a view into the distance needs 3 to keep shadows near the camera
+	// sharp.
 	ShadowSlices int
 
 	// Bloom is how strongly what is brighter than white glows: a glowing
