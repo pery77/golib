@@ -725,6 +725,102 @@ func (w *PhysicsWorld) near(lo, hi Vector3, visit func(t *physicsTriangle)) {
 	}
 }
 
+// sweepReaches reports whether a sphere of radius, swept from origin along
+// direction, length 1, for reach meters, can touch what is inside the box
+// lo to hi: whether the line it follows goes through the box grown by the
+// radius, and by a few centimeters more: far from the world's middle,
+// sweepTriangle's arithmetic lets a ray touch an edge it passes that close
+// to, and a cast must go on finding what it found.
+func sweepReaches(origin, direction Vector3, radius, reach float32, lo, hi Vector3) bool {
+	grow := radius + 0.05
+	near, far := float32(0), reach+0.05
+	for axis := range 3 {
+		var o, d, l, h float32
+		switch axis {
+		case 0:
+			o, d, l, h = origin.X, direction.X, lo.X, hi.X
+		case 1:
+			o, d, l, h = origin.Y, direction.Y, lo.Y, hi.Y
+		default:
+			o, d, l, h = origin.Z, direction.Z, lo.Z, hi.Z
+		}
+		l, h = l-grow, h+grow
+		if d > -1e-9 && d < 1e-9 {
+			if o < l || o > h {
+				return false
+			}
+			continue
+		}
+		in, out := (l-o)/d, (h-o)/d
+		if in > out {
+			in, out = out, in
+		}
+		near, far = max(near, in), min(far, out)
+		if near > far {
+			return false
+		}
+	}
+	return true
+}
+
+// along calls visit for each triangle a sphere of radius might touch, swept
+// from origin along direction, length 1, for *reach meters. visit may
+// shorten *reach as it finds hits, and what lies beyond is then passed
+// over. It goes through the bodies in the order near does.
+func (w *PhysicsWorld) along(origin, direction Vector3, radius float32, reach *float32, visit func(t *physicsTriangle)) {
+	w.build()
+	for _, c := range w.cellOrder {
+		c.tree.along(origin, direction, radius, reach, visit)
+	}
+	for _, id := range w.own {
+		b := w.bodies[id]
+		if l, h := b.box(); !sweepReaches(origin, direction, radius, *reach, l, h) {
+			continue
+		}
+		b.wait()
+		b.placed.along(origin, direction, radius, reach, visit)
+	}
+	for _, id := range w.moving {
+		b := w.bodies[id]
+		if len(b.corners) == 0 {
+			continue
+		}
+		if l, h := b.box(); !sweepReaches(origin, direction, radius, *reach, l, h) {
+			continue
+		}
+		if !b.placedOK {
+			b.placedOK = true
+			b.placed.triangles = b.placeTriangles(id, b.placed.triangles[:0])
+			b.placed.sort()
+		}
+		b.placed.along(origin, direction, radius, reach, visit)
+	}
+}
+
+func (w *bvh) along(origin, direction Vector3, radius float32, reach *float32, visit func(t *physicsTriangle)) {
+	if len(w.nodes) == 0 {
+		return
+	}
+	var room [64]int32
+	stack := append(room[:0], 0)
+	for len(stack) > 0 {
+		n := &w.nodes[stack[len(stack)-1]]
+		stack = stack[:len(stack)-1]
+		if !sweepReaches(origin, direction, radius, *reach, n.lo, n.hi) {
+			continue
+		}
+		if n.count > 0 {
+			for i := n.first; i < n.first+n.count; i++ {
+				if w.triangles[i].body != 0 { // 0: gone, its body taken out
+					visit(&w.triangles[i])
+				}
+			}
+			continue
+		}
+		stack = append(stack, n.left, n.left+1)
+	}
+}
+
 func (w *bvh) near(lo, hi Vector3, visit func(t *physicsTriangle)) {
 	if len(w.nodes) == 0 {
 		return
@@ -771,13 +867,13 @@ func (w *PhysicsWorld) SphereCast(origin, direction Vector3, radius, distance fl
 		return RayHit{}, false
 	}
 	radius = max(0, radius)
-	end := origin.Add(direction.Scale(distance))
-	pad := Vector3{X: radius, Y: radius, Z: radius}
 	best := RayHit{Distance: distance}
 	found := false
-	// The tree's boxes along the way: the box around the whole sweep, then
-	// each triangle's own test.
-	w.near(lowest(origin, end).Sub(pad), highest(origin, end).Add(pad), func(t *physicsTriangle) {
+	// The tree's boxes the sweep goes through, no farther than the nearest
+	// hit so far, then each triangle's own test. The box around the whole
+	// sweep, which this once asked for, holds half a city when a long ray
+	// crosses it corner to corner.
+	w.along(origin, direction, radius, &best.Distance, func(t *physicsTriangle) {
 		if d, n, ok := sweepTriangle(origin, direction, radius, t); ok && d <= best.Distance {
 			best = RayHit{Distance: d, Normal: n, Body: t.body}
 			found = true

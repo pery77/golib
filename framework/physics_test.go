@@ -753,3 +753,63 @@ func TestSelectHalfSplitsAtTheMiddle(t *testing.T) {
 		}
 	}
 }
+
+// A cast walks the trees along its way instead of asking for everything in
+// the box around it, and must find what that found: the same hit, for rays
+// and spheres, short and long, among still bodies, moved ones and holes
+// where bodies were taken out.
+func TestCastsAlongTheTreeFindWhatTheBoxFound(t *testing.T) {
+	SetRandomSeed(7)
+	w := NewPhysicsWorld()
+	w.AddMesh(NewBoxMesh(), Transform{Position: Vector3{Y: -0.5}, Scale: Vector3{X: 400, Y: 1, Z: 400}})
+	var ids []int
+	for range 1500 {
+		at := Vector3{X: RandomFloat(-150, 150), Y: RandomFloat(0, 40), Z: RandomFloat(-150, 150)}
+		size := Vector3{X: RandomFloat(0.5, 6), Y: RandomFloat(0.5, 12), Z: RandomFloat(0.5, 6)}
+		ids = append(ids, w.AddMesh(NewBoxMesh(), Transform{Position: at, Scale: size, Rotation: Rotation{Yaw: RandomFloat(0, 360), Pitch: RandomFloat(-30, 30)}}))
+	}
+	for i := 0; i < len(ids); i += 7 {
+		w.Remove(ids[i])
+	}
+	lift := w.AddMesh(NewBoxMesh(), Transform{Position: Vector3{X: 3, Y: 20, Z: 3}, Scale: Vector3{X: 8, Y: 1, Z: 8}})
+	w.SetTransform(lift, Transform{Position: Vector3{X: 3, Y: 22, Z: 3}, Scale: Vector3{X: 8, Y: 1, Z: 8}})
+
+	// The cast as it was: every triangle in the box around the whole sweep.
+	boxed := func(origin, direction Vector3, radius, distance float32) (RayHit, bool) {
+		direction = direction.Normalize()
+		end := origin.Add(direction.Scale(distance))
+		pad := Vector3{X: radius, Y: radius, Z: radius}
+		best, found := RayHit{Distance: distance}, false
+		w.near(lowest(origin, end).Sub(pad), highest(origin, end).Add(pad), func(t *physicsTriangle) {
+			if d, n, ok := sweepTriangle(origin, direction, radius, t); ok && d <= best.Distance {
+				best, found = RayHit{Distance: d, Normal: n, Body: t.body}, true
+			}
+		})
+		best.Position = origin.Add(direction.Scale(best.Distance))
+		return best, found
+	}
+	hits := 0
+	for i := range 4000 {
+		origin := Vector3{X: RandomFloat(-180, 180), Y: RandomFloat(0.5, 60), Z: RandomFloat(-180, 180)}
+		direction := Vector3{X: RandomFloat(-1, 1), Y: RandomFloat(-0.6, 0.3), Z: RandomFloat(-1, 1)}
+		if i%10 == 0 {
+			direction = Vector3{X: 1} // along an axis, where a ray runs in a box's own plane
+		}
+		radius := float32(0)
+		if i%3 == 0 {
+			radius = RandomFloat(0.1, 2)
+		}
+		distance := RandomFloat(1, 500)
+		got, ok := w.SphereCast(origin, direction, radius, distance)
+		want, wantOK := boxed(origin, direction, radius, distance)
+		if ok != wantOK || ok && (got.Distance != want.Distance || got.Body != want.Body || got.Normal != want.Normal) {
+			t.Fatalf("cast %d from %v along %v, radius %v, %v m: %+v, %v, and the box around it finds %+v, %v", i, origin, direction, radius, distance, got, ok, want, wantOK)
+		}
+		if ok {
+			hits++
+		}
+	}
+	if hits < 1000 || hits > 3900 {
+		t.Errorf("%d of 4000 casts hit something: the test wants a good share of hits and of misses", hits)
+	}
+}
