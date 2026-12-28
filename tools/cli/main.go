@@ -2,7 +2,7 @@
 // tools/bootstrap/ build it into build/golib/ and start it for the commands
 // that have moved here, passing their arguments on; nobody needs to start it
 // by hand. Commands move here from the scripts one at a time (see
-// docs/roadmap.md): new, build, run, shot, test, dist, web, android,
+// docs/roadmap.md): new, build, run, shot, listen, test, dist, web, android,
 // android-sdk, and setup once Go is installed. The scripts keep help, the
 // start of setup, doctor, clean and go, which have to work before this program
 // can be built.
@@ -27,14 +27,15 @@ import (
 // start this program for these commands only, and list every command in
 // their help.
 var commands = map[string]func(c *cli, options []string) int{
-	"setup": (*cli).setup,
-	"new":   (*cli).newGame,
-	"build": (*cli).build,
-	"run":   (*cli).run,
-	"shot":  (*cli).shot,
-	"test":  (*cli).test,
-	"dist":  (*cli).dist,
-	"web":   (*cli).web,
+	"setup":  (*cli).setup,
+	"new":    (*cli).newGame,
+	"build":  (*cli).build,
+	"run":    (*cli).run,
+	"shot":   (*cli).shot,
+	"listen": (*cli).listen,
+	"test":   (*cli).test,
+	"dist":   (*cli).dist,
+	"web":    (*cli).web,
 
 	"steam-sdk": (*cli).steamSDK,
 

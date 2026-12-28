@@ -181,8 +181,15 @@ func (spec SoundSpec) envelope(seconds float64) float64 {
 	return loudness
 }
 
-// wav wraps samples in a WAV file, which is what raylib reads from memory.
+// wav wraps samples in a WAV file, which is what raylib reads from memory: one
+// channel, at soundSampleRate.
 func wav(samples []int16) []byte {
+	return wavOf(samples, 1, soundSampleRate)
+}
+
+// wavOf wraps samples in a WAV file, the channels of each moment one after
+// another, at rate moments a second.
+func wavOf(samples []int16, channels, rate int) []byte {
 	const headerSize = 44
 	data := make([]byte, 0, headerSize+2*len(samples))
 	putText := func(text string) { data = append(data, text...) }
@@ -193,13 +200,13 @@ func wav(samples []int16) []byte {
 	putUint32(uint32(headerSize - 8 + 2*len(samples)))
 	putText("WAVE")
 	putText("fmt ")
-	putUint32(16)                  // the size of this block
-	putUint16(1)                   // uncompressed samples
-	putUint16(1)                   // one channel
-	putUint32(soundSampleRate)     // samples per second
-	putUint32(soundSampleRate * 2) // bytes per second
-	putUint16(2)                   // bytes per sample, all channels
-	putUint16(16)                  // bits per sample
+	putUint32(16) // the size of this block
+	putUint16(1)  // uncompressed samples
+	putUint16(uint16(channels))
+	putUint32(uint32(rate))                // samples per second
+	putUint32(uint32(rate * channels * 2)) // bytes per second
+	putUint16(uint16(channels * 2))        // bytes per sample, all channels
+	putUint16(16)                          // bits per sample
 	putText("data")
 	putUint32(uint32(2 * len(samples)))
 	for _, sample := range samples {
@@ -238,7 +245,7 @@ type Sound struct {
 // NewSound returns the sound effect spec describes. It is made the first time
 // it plays, so games can create their sounds before Run opens the window.
 func NewSound(spec SoundSpec) *Sound {
-	return &Sound{spec: spec.resolve(), volume: 1}
+	return noteSound(&Sound{spec: spec.resolve(), volume: 1})
 }
 
 // NewSoundFile returns the sound effect in the game's assets folder named
@@ -256,7 +263,7 @@ func NewSound(spec SoundSpec) *Sound {
 // sound device, so a file that is missing or can't be read stops Run with an
 // error under golib shot too.
 func NewSoundFile(name string) *Sound {
-	return &Sound{name: name, volume: 1}
+	return noteSound(&Sound{name: name, volume: 1})
 }
 
 // NewSoundJfxr returns the sound effect that a .jfxr file with these contents
@@ -271,7 +278,7 @@ func NewSoundFile(name string) *Sound {
 // makes many sounds this way, one for each set of settings, frees the ones it
 // no longer needs with [Sound.Unload].
 func NewSoundJfxr(settings string) *Sound {
-	return &Sound{jfxr: settings, volume: 1}
+	return noteSound(&Sound{jfxr: settings, volume: 1})
 }
 
 // Play plays the sound, over any copy of it that is already playing. Up to

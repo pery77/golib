@@ -8,7 +8,7 @@
 # tools/bootstrap/golib.sh is the Linux/macOS twin of this file. Both must expose the same
 # commands, options, output format and exit codes: change one, change the other.
 # Most commands live in tools/cli, a Go program that both scripts build and start (Invoke-Cli
-# here): new, build, run, shot, test, dist, web, android, android-sdk, steam-sdk and the end of setup. This file keeps what has to
+# here): new, build, run, shot, listen, test, dist, web, android, android-sdk, steam-sdk and the end of setup. This file keeps what has to
 # work before that program can be built: help, setup up to installing Go, doctor, go and clean.
 # Keep this file ASCII-only: Windows PowerShell 5.1 reads files without a BOM as ANSI.
 #
@@ -84,6 +84,11 @@ Commands:
                           many frames in one picture
                           --web takes the same shots of the web build, in a browser with no
                           window, into build/<game>/shots-web/
+  listen [game]           Save every sound and tune games/<game> makes as a WAV file in
+                          build/<game>/listen/, with a picture of its spectrum, and say how
+                          loud, how long and how bright each is and what is wrong with it,
+                          for whoever can't hear them. --only <names> saves only those,
+                          separated by commas; --out <folder> saves elsewhere
   test [game]             Vet and test the framework, every example and game and GoLib's Go tools,
                           or only games/<game>. --run <pattern> runs only the tests whose
                           names match, and shows what they log
@@ -109,8 +114,8 @@ Commands:
 games/ holds your games, and git ignores it: give each one a repository of its own.
 examples/ holds GoLib's examples, such as platformer: golib run platformer.
 
-build, run, shot, test, dist, web and android also take --tags <tags>: Go build tags,
-separated by commas, for the game's files that say //go:build <tag>, such as
+build, run, shot, listen, test, dist, web and android also take --tags <tags>: Go build
+tags, separated by commas, for the game's files that say //go:build <tag>, such as
 a demo's. A zip made with them carries them in its name (see docs/tooling.md).
 The tag steam puts Steam in a game: it needs "steamAppID" in game.json and
 golib steam-sdk first (see docs/tooling.md#steamworks).
@@ -533,6 +538,7 @@ switch -CaseSensitive ($command) {
     'dist'   { Invoke-Cli 'dist' $options }
     'run'    { Invoke-Cli 'run' $options }
     'shot'   { Invoke-Cli 'shot' $options }
+    'listen' { Invoke-Cli 'listen' $options }
     'test'   { Invoke-Cli 'test' $options }
     'web'    { Invoke-Cli 'web' $options }
     'steam-sdk' { Invoke-Cli 'steam-sdk' $options }

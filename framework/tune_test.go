@@ -459,3 +459,43 @@ func TestMusicPreload(t *testing.T) {
 	}
 	tune.Stop()
 }
+
+// TestTuneLoopsWithoutASeam checks that a tune is the same wherever its loop
+// starts: one that starts a note later gives the same samples, a note earlier.
+// A filter or a ringing note that didn't carry over the end of the loop as it
+// does over any other note would make them differ around it, which clicks.
+func TestTuneLoopsWithoutASeam(t *testing.T) {
+	for name, voice := range map[string]Voice{
+		"plain":                  {},
+		"Ring":                   {Ring: 0.4},
+		"LowPass":                {LowPass: 800},
+		"Ring and LowPass":       {Ring: 0.4, LowPass: 800},
+		"Ring and a low LowPass": {Ring: 0.15, LowPass: 60},
+		"Ring and a high one":    {Ring: 0.15, LowPass: 2400, Detune: 5},
+		"Ring past the tune":     {Ring: 4, LowPass: 800},
+	} {
+		voice.Volume = 0.1 // low enough for the notes to ring together unclipped
+		render := func(notes string) []int16 {
+			t.Helper()
+			voice.Notes = notes
+			samples, err := TuneSpec{Voices: []Voice{voice}}.samples()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return samples
+		}
+		tune, later := render("c4 e4 g4 c5"), render("e4 g4 c5 c4")
+		note := len(tune) / 4
+		worst, at := 0, 0
+		for i := range tune {
+			off := int(later[i]) - int(tune[(i+note)%len(tune)])
+			if off = max(off, -off); off > worst {
+				worst, at = off, i
+			}
+		}
+		// Rounding to whole samples leaves them a few apart.
+		if worst > 8 {
+			t.Errorf("%s: a tune that starts a note later is %d away from the same one, at sample %d of %d", name, worst, at, len(tune))
+		}
+	}
+}

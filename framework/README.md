@@ -91,7 +91,7 @@ func main() {
 9. **No key quits on its own, not even Esc.** Call `Quit` when the game should end; the game decides what Esc does.
 10. **`SwitchScene` and `Quit` don't stop the current update.** The code after them still runs, so `return` right after unless that is what you want.
 11. **Mistakes stop the game with a message.** `Run` returns an error for a nil scene, a shader that doesn't compile, a bad `SetUniform`, a sprite, map, font, sound or music file that is missing or can't be read, a frame or animation a sprite doesn't have, or a layer a map doesn't have. `main` prints it with `log.Fatal`; read it, it says what to fix.
-12. **Sound is silent in tests and in `golib shot`.** `Play` is safe to call from the rules anyway, so they stay testable. You can't hear a game: tell the user what to listen for.
+12. **Sound is silent in tests and in `golib shot`.** `Play` is safe to call from the rules anyway, so they stay testable. You can't hear a game, but `golib listen <game>` saves every sound and tune it makes, draws its spectrum and says how loud, long and bright it is and what is wrong with it: run it after changing any (see [docs/tooling.md](../docs/tooling.md#listening)). Make sounds in package variables or in `main`, before `Run`, so it finds them, and still tell the user what to listen for.
 
 ## Game, Run and Config
 
@@ -1782,6 +1782,7 @@ A tune with none of these settings sounds as it did before they existed.
 - A mistake in the notes, or a tune longer than two minutes, stops `Run` with a message, under `golib shot` too, where nothing can be heard. In a test, where nothing calls `Run`, `Music.Err` returns it: keep the `TuneSpec` in a variable of its own and test the tune made from it.
 - Voices play together from the first beat; the longest one sets the tune's length, and the others end in silence. Make them add up to the same number of beats, or the loop falls out of step, and count those beats in a test.
 - The tune is made the first time it plays, which takes a moment, longer with `Ring` and `Reverb`: about a third of a second for a minute and a half of tune on a desktop, and up to a second in a browser. Call `Music.Preload` in `main` before `Run`, or on a title screen, so its first `Play` doesn't hold the game up.
+- Check a tune with `golib listen <game> --only <name>`: its picture shows the notes of every voice, and it warns when the voices are too loud together or the loop clicks.
 - Made music is a last resort: a tracker module or an OGG file from the user sounds better. Say so, and how to swap it in: only the `golib.NewTune` line changes.
 
 ## Window, fullscreen and screen effects

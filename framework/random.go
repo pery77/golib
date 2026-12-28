@@ -19,9 +19,9 @@ var random = struct {
 }{generator: newGenerator(startSeed(os.Getenv))}
 
 // startSeed returns the seed random numbers start from: shotSeed when golib
-// shot runs the game, and a different seed on every other run.
+// shot or golib listen runs the game, and a different seed on every other run.
 func startSeed(getenv func(string) string) uint64 {
-	if getenv(shotFramesEnv) != "" {
+	if getenv(shotFramesEnv) != "" || getenv(listenDirEnv) != "" {
 		return shotSeed
 	}
 	return rand.Uint64()

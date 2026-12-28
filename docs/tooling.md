@@ -23,7 +23,7 @@ The command logic lives in one Go program, and two twin scripts start it (see [r
 | Part | Commands |
 | --- | --- |
 | `tools/bootstrap/golib.ps1` (Windows PowerShell 5.1 and PowerShell 7) and `tools/bootstrap/golib.sh` (POSIX sh), twins with the same commands, options, output and exit codes | `help`, `setup` up to installing Go, `doctor`, `go`, `clean`; they also build and start the Go program for everything else |
-| `tools/cli/`, the Go program | `new`, `build`, `run`, `shot`, `test`, `dist`, and the rest of `setup`: downloading the Go modules and filling `.tools/raylib/` |
+| `tools/cli/`, the Go program | `new`, `build`, `run`, `shot`, `listen`, `test`, `dist`, and the rest of `setup`: downloading the Go modules and filling `.tools/raylib/` |
 
 The scripts keep what has to work without Go, or while the Go program isn't running or doesn't build: checking the machine and downloading Go in `setup`, building and starting the Go program, `clean` (on Windows a running program can't delete its own folder), `doctor`, which never starts Go, and `go`, which stays usable to fix `tools/cli` when it doesn't compile. After installing Go, `setup` hands over to the Go program's `setup`, passing `--warnings=N`, the number of warnings it printed, so the summary line counts them; the scripts refuse options to `setup`, so people never pass it.
 
@@ -264,6 +264,42 @@ Names are the `golib.Key` constants without `Key` (`Enter`, `Escape`, `Space`, `
 
 Random numbers from `golib.RandomInt` and `golib.RandomFloat` start from the same seed in every shot, so the same command gives the same pictures. The framework picks that seed when the program starts, before `main`, by checking `GOLIB_SHOT_FRAMES`.
 
+## Listening
+
+`golib listen [game] [--only <names>] [--out <folder>]` is to sound what `golib shot` is to the picture: a way to check it for someone who can't hear it, such as an agent. It builds a game, has it write every sound it makes, measures each and draws it.
+
+```text
+[ok]   theme (tune): 34.1 s, -17.9 LUFS, peak -12.1 dB, low 46% mid 51% high 3%
+[ok]   stepSound (sound): 0.05 s, -22.3 LUFS, peak -15.9 dB, low 73% mid 27% high 0%
+[warn] menuMusic (tune): 32.0 s, -12.7 LUFS, peak -1.3 dB, low 50% mid 49% high 0%: its end jumps to its start, which clicks every time it loops
+```
+
+The files go in `build/<game>/listen/`, emptied first, or in the `--out` folder, where only what an earlier `listen` saved is taken out:
+
+| File | What it holds |
+| --- | --- |
+| `<name>.wav` | The sound, at its own volume, to be played by a person in any player |
+| `<name>.png` | Its wave on top, red where it reaches full scale, and its spectrum below: time from left to right, with the seconds under it, and pitch from 40 Hz at the bottom to 20,000 Hz at the top, each octave as tall as the next. Black is silence, then blue, red, yellow and white, the loudest. A melody shows as steps, a chord as lines side by side, a drum as a column, hiss as a haze |
+| `sounds.json` | All that was measured, and the line of the game each sound was made at |
+
+A sound is named as its file, without the extension, or as the variable, field or key it goes in, in the game's code: `theme` for `var theme = golib.NewTune(...)`, even through functions of the game's own, and `sound-7`, the seventh made, when the code gives it no name. `--only theme,stepSound` saves only those.
+
+What each line says:
+
+- **LUFS** is how loud it sounds, measured as broadcasters and streaming services do (ITU-R BS.1770): 0 is the loudest there is, and 10 less sounds about half as loud. The sound's own `SetVolume` counts, if the game called it before `golib.Run`; one it calls later, such as when the player's settings load, doesn't, and neither does `golib.SetVolume`. A sound shorter than 0.4 seconds is measured whole, so a very short one is heard quieter than its number says. Two lines at the end compare the pieces of music with each other and the sound effects with each other: pieces of music that take turns should be within a few LUFS.
+- **Peak** is its highest sample. At 0 dB there is no room left.
+- **Low, mid and high** are the shares of its energy below 250 Hz, up to 4,000 Hz, and above. A tune with nothing low sounds thin, one with a lot high shrill, and a sound all low, such as a rumble, can't be heard on a phone's speaker.
+
+`[warn]` lines are what is likely wrong: a sound that is silent, that has its top cut off at full scale (a tune or a file only: a square wave made at full volume is flat there and sounds as it should), that starts with silence and so is heard late, that stops before it has faded out, or whose end doesn't meet its start when it loops. A sound the game plays with `Sound.Loop` is only known to loop when its recipe has no fades (`Attack` and `Release` negative), so one from a file or from jfxr can be warned about its end for no reason. A sound with a mistake, such as wrong notes or a missing file, is a `[fail]`.
+
+No measure says whether a tune is good. They catch what is broken, and the picture shows whether the notes are where they should be; how it feels is for a person to say, who can play the `.wav` files.
+
+How it works: the CLI sets `GOLIB_LISTEN_DIR` to a folder. With it, `framework/listen.go` remembers every `Sound` and `Music` as it is made, with the lines of the game that led there, and `golib.Run`, instead of opening the window, writes them there as WAV files with a list, and returns. Random numbers start from the same seed as in `golib shot`, and saved data stays in memory. `tools/cli/listen.go` then finds the names in the game's code, `soundmeter.go` measures and `soundpicture.go` draws. What it doesn't hear:
+
+- Sounds made after `golib.Run` starts, such as in a scene's first update. Make sounds in package variables, or in `main`.
+- `.xm` and `.mod` music, which raylib plays note by note as the game runs. An `[info]` line says so.
+- The game's mix: several sounds at once, `PlayWith`, `PlayAt` and `SetLowPass`.
+
 ## Dist builds
 
 `golib dist [game]` builds a game for players: a folder with the executable and the files it needs, and a zip of that folder to share. Every other command makes a debug build, except `golib run [game] --dist`, which makes this build and then runs it from its own folder, with the player's environment, so that what players get can be played before it is shared.
@@ -419,7 +455,7 @@ A macOS dist build runs on Macs with Apple silicon and with Intel processors, wi
 
 ## Build tags
 
-`build`, `run`, `shot`, `test`, `dist` and `web` take `--tags <tags>`: Go build tags, separated by commas, such as `--tags demo` or `--tags demo,steam`. A file of the game that starts with `//go:build demo` is built only with that tag, and one with `//go:build !demo` only without it, so one game builds in more than one way: a demo beside the full game, or a version for one store.
+`build`, `run`, `shot`, `listen`, `test`, `dist` and `web` take `--tags <tags>`: Go build tags, separated by commas, such as `--tags demo` or `--tags demo,steam`. A file of the game that starts with `//go:build demo` is built only with that tag, and one with `//go:build !demo` only without it, so one game builds in more than one way: a demo beside the full game, or a version for one store.
 
 ```go
 // edition_demo.go
@@ -508,6 +544,7 @@ PowerShell also reads words joined by commas as a list, so `--tags demo,steam` d
 | `build/<game>/` | A game's debug executable, next to its copies of the raylib libraries, of `golibnative` when it uses rigid bodies, and, built with `--tags steam`, of the Steamworks API, with `steam_appid.txt` |
 | `build/native/` | `native/build.sh`'s CMake build |
 | `build/<game>/shots/` | Screenshots from the latest `golib shot` |
+| `build/<game>/listen/` | The sounds, pictures and measures from the latest `golib listen` |
 | `build/<game>/dist/` | The latest `golib dist` build: the folder to share, `<game>/`, and its zip |
 | `build/<game>/android/` | The latest `golib android` build: `lib/arm64-v8a/libmain.so` and the debug APK, `<game>.apk` |
 | `build/golib/` | [The Go program](#the-go-program), `golib.exe` (`golib` on Linux and macOS), built by the scripts when a command needs it, and on Windows `golib-2.exe` and so on, built while `golib.exe` is running. `new` refuses `golib` as a game name, so no game's folder clashes with it. |

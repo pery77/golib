@@ -258,7 +258,7 @@ type savePlace int
 
 const (
 	saveInFolder savePlace = iota // files in a folder of the game's own
-	saveInMemory                  // until the program ends: tests and golib shot
+	saveInMemory                  // until the program ends: tests, golib shot and golib listen
 	saveInStore                   // what the backend keeps, such as a browser's
 )
 
@@ -268,9 +268,9 @@ func saveFolder() (folder string, place savePlace, err error) {
 	if testSaveFolder != "" {
 		return testSaveFolder, saveInFolder, nil
 	}
-	// Tests and golib shot keep saved data in memory, so that they start
+	// Tests, golib shot and golib listen keep saved data in memory, so that they start
 	// with nothing saved, whatever the player of this game has.
-	if testing.Testing() || os.Getenv(shotDirEnv) != "" {
+	if testing.Testing() || os.Getenv(shotDirEnv) != "" || os.Getenv(listenDirEnv) != "" {
 		return "", saveInMemory, nil
 	}
 	// A backend with a store of its own, such as a browser, has no folder.

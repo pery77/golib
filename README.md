@@ -64,6 +64,7 @@ GoLib reads Tiled maps, Aseprite files, PNG images, fonts, jfxr sounds and sound
 | `golib build [game]` | Builds a game into `build/`, for development. |
 | `golib dist [game]` | Builds a game to share: a folder with everything it needs, zipped, with the licenses that go with it and, on Windows, its icon and version details. |
 | `golib shot [game] [frame...]` | Saves screenshots of a game at the given frames, without opening a visible window. |
+| `golib listen [game]` | Saves every sound and tune a game makes as a WAV file, with a picture of its spectrum, and says how loud, long and bright each one is and what is wrong with it. |
 | `golib web [game]` | Builds a game for the browser and serves it on your machine, so you can play it in a tab. `golib dist [game] --web` makes the zip to upload to itch.io. |
 | `golib test` | Checks and tests the framework, every example and game and GoLib's own Go program. |
 | `golib android [game]` | Builds a game into an Android app, an APK, and with a phone connected over USB, installs it, starts it and shows its log `golib dist [game] --android` makes the APK to share, signed with the game's own key (see [docs/tooling.md](docs/tooling.md#android)). |
@@ -73,7 +74,7 @@ GoLib reads Tiled maps, Aseprite files, PNG images, fonts, jfxr sounds and sound
 | `golib clean` | Deletes build outputs. Add `--all` to also delete the downloaded tools. |
 | `golib help` | Lists all commands. |
 
-Type `.\golib` on Windows (PowerShell or cmd) and `./golib` in bash or zsh. `[game]` is a folder name in `games/` or `examples/`, such as `golib run platformer`; leave it out when `games/` holds one game. `build`, `run`, `shot`, `test`, `dist`, `web` and `android` also take `--tags demo`, for a game that builds in more than one way, such as a demo beside the full game (see [docs/tooling.md](docs/tooling.md#build-tags)).
+Type `.\golib` on Windows (PowerShell or cmd) and `./golib` in bash or zsh. `[game]` is a folder name in `games/` or `examples/`, such as `golib run platformer`; leave it out when `games/` holds one game. `build`, `run`, `shot`, `listen`, `test`, `dist`, `web` and `android` also take `--tags demo`, for a game that builds in more than one way, such as a demo beside the full game (see [docs/tooling.md](docs/tooling.md#build-tags)).
 
 ## What's inside
 

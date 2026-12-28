@@ -37,10 +37,12 @@ $Actions = @(
     @{ Group = 'Build'; Label = 'Web build'; Command = 'dist {game} --web {tags}'; Tip = 'Build the game for the browser into build\<game>\dist\web\ and zip it, ready to upload to itch.io as a web game' }
     @{ Group = 'Build'; Label = 'Android build'; Command = 'dist {game} --android {tags}'; Tip = 'Build the game into an APK to share into build\<game>\dist\android\, signed with the game''s own key in its keys folder, which the first build makes: back that key up. Needs a version in game.json and golib android-sdk once' }
     @{ Group = 'Play'; Label = 'Play on phone'; Command = 'android {game} {tags}'; Tip = 'Build the game into a debug APK, install it on the Android phone connected over USB, start it and show its log until it ends. Needs USB debugging on the phone and golib android-sdk once' }
+    @{ Group = 'Check'; Label = 'Listen'; Command = 'listen {game} {tags}'; Tip = 'Save every sound and tune the game makes as a WAV file, with a picture of its spectrum, and say how loud, long and bright each one is and what is wrong with it' }
     @{ Group = 'Check'; Label = 'Test'; Command = 'test'; Tip = 'Vet and test the framework, every example and game and GoLib''s own Go program' }
     @{ Group = 'Check'; Label = 'Doctor'; Command = 'doctor'; Tip = 'Diagnose the environment without changing anything' }
     @{ Group = 'Open'; Label = 'Game folder'; Folder = '{folder}'; Tip = 'Open the game''s folder, in games\ or examples\: its code, DESIGN.md and assets' }
     @{ Group = 'Open'; Label = 'Screenshots folder'; Folder = 'build\{game}\shots'; Tip = 'Open the screenshots from the latest Screenshots' }
+    @{ Group = 'Open'; Label = 'Sounds folder'; Folder = 'build\{game}\listen'; Tip = 'Open the sounds from the latest Listen, to play them' }
     @{ Group = 'Open'; Label = 'Dist folder'; Folder = 'build\{game}\dist'; Tip = 'Open the zip to share, and its folder, from the latest Dist build' }
     @{ Group = 'Tools'; Label = 'New game'; Command = 'new {name}'; Prompt = 'Name of the new game: lowercase letters, digits, - and _, such as moonshot'; Tip = 'Create games\<name>\, a small game ready to run. git ignores games\: give the game a repository of its own to keep its history' }
     @{ Group = 'Tools'; Label = 'Setup'; Command = 'setup'; Tip = 'Install Go, the Go modules and raylib into .tools\ (safe to run again)' }

@@ -126,18 +126,7 @@ func drawLabel(sheet *image.RGBA, x, y, width int, digits string) {
 	const d = sheetDigit
 	strip := image.Rect(x, y, x+width, y+sheetLabelHeight)
 	draw.Draw(sheet, strip.Intersect(sheet.Bounds()), image.NewUniform(color.RGBA{0, 0, 0, 255}), image.Point{}, draw.Src)
-	yellow := image.NewUniform(color.RGBA{255, 230, 0, 255})
-	for i, digit := range digits {
-		for row, line := range sheetDigits[digit-'0'] {
-			for column, pixel := range line {
-				if pixel != '#' {
-					continue
-				}
-				px, py := x+(1+i*4+column)*d, y+(1+row)*d
-				draw.Draw(sheet, image.Rect(px, py, px+d, py+d).Intersect(sheet.Bounds()), yellow, image.Point{}, draw.Src)
-			}
-		}
-	}
+	drawDigits(sheet, x+d, y+d, d, digits)
 }
 
 func loadPNG(path string) (image.Image, error) {
@@ -167,8 +156,8 @@ type shotAfter struct {
 	out     string        // the folder to save in, instead of build/<game>/shots/; "" for that one
 	timeout time.Duration // how long the game may run; 0 for the default
 	sheet   bool
-	compare bool // with the other kind of shots: the web's for the desktop's, and the other way round
-	crop  image.Rectangle // in the screen's pixels; empty for none
+	compare bool            // with the other kind of shots: the web's for the desktop's, and the other way round
+	crop    image.Rectangle // in the screen's pixels; empty for none
 }
 
 // afterShots makes what after asks for from the screenshots of frames in

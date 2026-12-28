@@ -54,6 +54,12 @@
 // screenshots of chosen frames. Run handles this by itself, so games need no
 // code for it.
 //
+// # Listening
+//
+// golib listen saves the sounds and the tunes a game made before Run as WAV
+// files, measures them and draws them, for whoever can't hear them. Run
+// handles this by itself too.
+//
 // # Random numbers
 //
 // [RandomInt] and [RandomFloat] give different numbers on every run, except
@@ -257,7 +263,9 @@ type Game interface {
 // game.Draw once per frame. Call it once, from main.
 //
 // When golib shot starts the game, Run instead renders the requested frames in
-// a hidden window, saves them as PNG files and returns.
+// a hidden window, saves them as PNG files and returns. When golib listen
+// does, Run opens no window: it writes the sounds the game made before Run as
+// WAV files and returns.
 //
 // In a game built with the build tag steam, Run starts Steam before the
 // window opens and stops it when it returns; a dist build that Steam didn't
@@ -295,6 +303,9 @@ func Run(game Game, config Config) (err error) {
 	config, err = config.resolve()
 	if err != nil {
 		return err
+	}
+	if dir := os.Getenv(listenDirEnv); dir != "" {
+		return writeListened(dir)
 	}
 	fullscreenWanted.Store(config.Fullscreen)
 	plan, err := shotPlanFromEnv(os.Getenv)

@@ -4,6 +4,7 @@ package device
 
 import (
 	"errors"
+	"slices"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
@@ -45,6 +46,18 @@ func NewWave(format string, data []byte) (Wave, error) {
 		return Wave{}, errors.New("raylib could not read it: see the raylib warnings above")
 	}
 	return wave, nil
+}
+
+// WaveSamples returns the samples NewWave read, from -1 to 1, the channels of
+// each moment one after another, with how many channels there are and how many
+// moments a second. golib listen measures them.
+func WaveSamples(wave Wave) (samples []float32, channels, rate int) {
+	if wave.FrameCount == 0 || wave.Channels == 0 {
+		return nil, 0, 0
+	}
+	loaded := rl.LoadWaveSamples(wave)
+	defer rl.UnloadWaveSamples(loaded)
+	return slices.Clone(loaded), int(wave.Channels), int(wave.SampleRate)
 }
 
 // UnloadWave frees the samples NewWave read.

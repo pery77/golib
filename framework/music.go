@@ -72,7 +72,7 @@ type Music struct {
 // one of the formats [Music] lists. A format this machine doesn't play is not
 // an error: [Music] says what happens then.
 func NewMusic(name string) *Music {
-	return &Music{name: name, volume: 1}
+	return noteMusic(&Music{name: name, volume: 1})
 }
 
 // Play starts the music, or carries on after Pause. It is safe to call in every

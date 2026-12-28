@@ -129,7 +129,7 @@ type Voice struct {
 //	var theme = golib.NewTune(themeSpec)
 func NewTune(spec TuneSpec) *Music {
 	tune := spec
-	return &Music{name: "the tune", tune: &tune, volume: 1}
+	return noteMusic(&Music{name: "the tune", tune: &tune, volume: 1})
 }
 
 // samples renders the tune: every voice's notes, mixed together.
@@ -225,8 +225,8 @@ func (v Voice) check() error {
 }
 
 // render returns the samples of one voice, each note made by the same
-// synthesizer as the sound effects, and how many of them its notes last:
-// with Ring, the samples go on past that, as the last notes ring on.
+// synthesizer as the sound effects, and how many of them its notes last: with
+// Ring or LowPass, the samples go on past that, as the last notes ring on.
 func (v Voice) render(notes []note, beat float64, volume float32) ([]int16, int, error) {
 	var samples []int16
 	at := 0 // where the next note starts
@@ -281,7 +281,7 @@ func (v Voice) render(notes []note, beat float64, volume float32) ([]int16, int,
 		samples = grow(samples, at)
 	}
 	if v.LowPass > 0 {
-		lowPass(samples, at, float64(v.LowPass))
+		samples = lowPass(samples, float64(v.LowPass))
 	}
 	return samples, at, nil
 }
@@ -294,11 +294,12 @@ func grow(samples []int16, length int) []int16 {
 	return samples
 }
 
-// lowPass softens samples above cutoff Hz, in place, with a two-pole filter,
-// as a voice's tone control would. loop is where the voice's notes end and it
-// starts again: the filter starts as it stands there, so the loop has no
-// seam.
-func lowPass(samples []int16, loop int, cutoff float64) {
+// lowPass returns samples softened above cutoff Hz, with a two-pole filter, as
+// a voice's tone control would. The filter starts at rest and the result is a
+// little longer than samples, for it to come to rest again: that end sounds
+// over the start of the tune when it loops, as ringing notes do, so the loop
+// has no seam.
+func lowPass(samples []int16, cutoff float64) []int16 {
 	cutoff = min(cutoff, soundSampleRate*0.45)
 	// A Butterworth low-pass, from the Audio EQ Cookbook.
 	w := 2 * math.Pi * cutoff / soundSampleRate
@@ -310,20 +311,17 @@ func lowPass(samples []int16, loop int, cutoff float64) {
 	a1 := -2 * math.Cos(w) / a0
 	a2 := (1 - alpha) / a0
 
+	// Three waves at cutoff leave less than a millionth of what it held.
+	samples = grow(samples, len(samples)+int(3*soundSampleRate/cutoff)+1)
 	var x1, x2, y1, y2 float64
-	filter := func(x float64) float64 {
+	for i, sample := range samples {
+		x := float64(sample)
 		y := b0*x + b1*x1 + b2*x2 - a1*y1 - a2*y2
 		x2, x1 = x1, x
 		y2, y1 = y1, y
-		return y
+		samples[i] = clipSample(int(math.Round(y)))
 	}
-	// A tenth of a second before the loop's end sets the filter going.
-	for i := max(0, loop-soundSampleRate/10); i < loop && i < len(samples); i++ {
-		filter(float64(samples[i]))
-	}
-	for i, sample := range samples {
-		samples[i] = clipSample(int(math.Round(filter(float64(sample)))))
-	}
+	return samples
 }
 
 // reverberate adds the echoes of a room to samples, in place, from amount 0,

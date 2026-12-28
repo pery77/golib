@@ -95,6 +95,12 @@ func decodeSound(data []byte) int {
 	return <-done
 }
 
+// WaveSamples returns no samples: only golib listen asks for them, which runs
+// the desktop build.
+func WaveSamples(wave Wave) (samples []float32, channels, rate int) {
+	return nil, 0, 0
+}
+
 // UnloadWave frees the decoded samples.
 func UnloadWave(wave Wave) {
 	js_().Call("unloadWave", int(wave.ID))

@@ -43,6 +43,8 @@ type testProject struct {
 	shotsTaken int  // how many of the requested screenshots games save; -1 for all
 	shotState  bool // games save their state beside each screenshot, as golib.SetShotState makes them
 
+	sounds map[string][]byte // the files games write under golib listen, as golib.Run does
+
 	signed    []string // the macOS apps signed, by path
 	signError error    // what signing an app returns
 
@@ -249,6 +251,11 @@ func (tp *testProject) fakeGame(t *testing.T, run gameRun) (int, bool, error) {
 	}
 	if tp.gameHangs {
 		return 0, true, nil
+	}
+	if folder := tp.c.lookupEnv(run.env, "GOLIB_LISTEN_DIR"); folder != "" {
+		for name, data := range tp.sounds {
+			writeFile(t, filepath.Join(folder, name), string(data))
+		}
 	}
 	// Under golib shot, save the screenshots golib.Run would.
 	shots := tp.c.lookupEnv(run.env, "GOLIB_SHOT_DIR")
